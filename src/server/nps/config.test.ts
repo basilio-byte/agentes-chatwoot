@@ -9,13 +9,17 @@ const formulario = (sobre: Record<string, string> = {}) => {
     campoDaNota: "NPS",
     campoDoTelefone: "CELULAR",
     horasAteLembrete: "3",
-    horasAteEncerrar: "1",
+    horasAteSegundoLembrete: "3",
+    horaDeInicio: "8",
+    horaDeFim: "20",
+    horasAteEncerrar: "2",
     minutosAposNota: "10",
     horasEntrePesquisas: "24",
     textoAgradecimento: TEXTOS_PADRAO.agradecimento,
     textoConvite: TEXTOS_PADRAO.convite,
     textoPergunta: TEXTOS_PADRAO.pergunta,
     textoLembrete: TEXTOS_PADRAO.lembrete,
+    textoUltimoLembrete: TEXTOS_PADRAO.ultimoLembrete,
     textoNotaBaixa: TEXTOS_PADRAO.notaBaixa,
     textoNotaAlta: TEXTOS_PADRAO.notaAlta,
     ...sobre,
@@ -35,7 +39,10 @@ describe("lerConfigNps", () => {
       listasDaNota: ["901306195904", "901302419821"],
       campoDaNota: "NPS",
       horasAteLembrete: 3,
-      horasAteEncerrar: 1,
+      horasAteSegundoLembrete: 3,
+      horaDeInicio: 8,
+      horaDeFim: 20,
+      horasAteEncerrar: 2,
       horasEntrePesquisas: 24,
     });
     expect(config.textos).toEqual(TEXTOS_PADRAO);
@@ -52,7 +59,28 @@ describe("lerConfigNps", () => {
   it("os textos padrão são os do n8n", () => {
     expect(TEXTOS_PADRAO.pergunta.startsWith("De 1 à 5, o quanto você indicaria o Seahub?")).toBe(true);
     expect(TEXTOS_PADRAO.notaBaixa).toContain("Pode nos contar o que aconteceu");
-    expect(TEXTOS_PADRAO.lembrete).toContain("encerrado automaticamente após 1 hora");
+  });
+
+  it("três pedidos de resposta (Régis, 30/11/2026): só o último promete encerrar, e no prazo certo", () => {
+    // O 1º lembrete prometia "encerrado após 1 hora": com outro lembrete vindo
+    // 3 h depois, seria mentira ao cliente.
+    expect(TEXTOS_PADRAO.lembrete).not.toContain("encerrado");
+    expect(TEXTOS_PADRAO.ultimoLembrete).toContain(
+      `encerrado automaticamente após ${lerConfigNps({}).horasAteEncerrar} horas`,
+    );
+  });
+
+  it("config gravada antes do último lembrete ganha os padrões dele", () => {
+    // Produção, como estava em 30/11/2026: sem os campos novos.
+    const config = lerConfigNps({
+      caixas: [29],
+      horasAteLembrete: 3,
+      horasAteEncerrar: 2,
+      textos: { lembrete: TEXTOS_PADRAO.lembrete },
+    });
+    expect(config.horasAteSegundoLembrete).toBe(3);
+    expect(config.textos.ultimoLembrete).toBe(TEXTOS_PADRAO.ultimoLembrete);
+    expect(config.caixas).toEqual([29]);
   });
 });
 
@@ -88,6 +116,29 @@ describe("configDoFormulario", () => {
   it("minutos depois da nota são inteiros, de 1 a 120", () => {
     expect(erroDe(configDoFormulario(formulario({ minutosAposNota: "2,5" })))).toContain("Minutos");
     expect(erroDe(configDoFormulario(formulario({ minutosAposNota: "0" })))).toContain("Minutos");
+  });
+
+  it("0 h até o último lembrete é um lembrete só; entre 0 e 0,25 é recusa", () => {
+    const zero = configDoFormulario(formulario({ horasAteSegundoLembrete: "0" }));
+    expect("config" in zero && zero.config.horasAteSegundoLembrete).toBe(0);
+    expect(erroDe(configDoFormulario(formulario({ horasAteSegundoLembrete: "0,1" })))).toContain(
+      "último lembrete",
+    );
+    expect(erroDe(configDoFormulario(formulario({ horasAteSegundoLembrete: "" })))).toContain(
+      "último lembrete",
+    );
+  });
+
+  it("o horário do último lembrete precisa abrir antes de fechar", () => {
+    expect(erroDe(configDoFormulario(formulario({ horaDeInicio: "20", horaDeFim: "8" })))).toContain(
+      "deixa de sair",
+    );
+    expect(erroDe(configDoFormulario(formulario({ horaDeInicio: "8,5" })))).toContain("começa");
+  });
+
+  it("formulário aberto antes do último lembrete é recusado, não grava pela metade", () => {
+    const antigo = formulario({ horasAteSegundoLembrete: "", horaDeInicio: "", horaDeFim: "", textoUltimoLembrete: "" });
+    expect(erroDe(configDoFormulario(antigo))).not.toBeNull();
   });
 
   it("texto em branco é recusado", () => {

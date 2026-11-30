@@ -16,17 +16,29 @@ import { ehResolvida } from "@/server/integrations/chatwoot/regras";
 import { marcarResolvida } from "@/server/integrations/chatwoot/resolucao";
 import { telefoneCanonico } from "@/server/integrations/clickup/telefone";
 import { agendarPesquisaNps } from "@/server/queue/nps";
+import { formatarData } from "@/lib/utils";
+import { ultimaMensagemDoCliente } from "@/server/followup-reserva/regras";
 import { lerConfigNps, type NpsConfig } from "./config";
 import { gravarNotaNoCrm, type RegistroDaNota } from "./crm";
-import { juntarRastro, motivoParaNaoAgir, respostaDaNota } from "./regras";
+import {
+  decidirUltimoLembrete,
+  juntarRastro,
+  motivoParaNaoAgir,
+  respostaDaNota,
+} from "./regras";
 
 /**
  * As etapas da pesquisa de satisfação — o NPS SEAHUB do n8n, refeito como
  * função do sistema e sem modelo (15/09/2026).
  *
- *   AGENDADA ─enviar─▶ AGUARDANDO ─lembrar─▶ LEMBRADA ─expirar─▶ EXPIRADA
- *                          │                     │
- *                          └── nota (rota do bot) ┴─▶ RESPONDIDA ─agradecer─▶ AGRADECIDA ─encerrar─▶ CONCLUIDA
+ *   AGENDADA ─enviar─▶ AGUARDANDO ─lembrar─▶ LEMBRADA ─relembrar─▶ LEMBRADA ─expirar─▶ EXPIRADA
+ *                          │                     │    (último lembrete)     │
+ *                          └── nota (rota do bot) ┴──────────────────────────┴─▶ RESPONDIDA ─agradecer─▶ AGRADECIDA ─encerrar─▶ CONCLUIDA
+ *
+ * São três pedidos de resposta (pedido do Régis, 30/11/2026): a pesquisa, o 1º
+ * lembrete e o último. `ultimoLembreteEm` separa as duas voltas de LEMBRADA:
+ * nulo, o que vence é o último lembrete; preenchido, é a hora de resolver. Com
+ * `horasAteSegundoLembrete` em 0, o 1º lembrete já é o último, como era antes.
  *
  * O estado mora no banco. Quem executa é o vigia, de minuto em minuto; a fila
  * só adianta o relógio. Cada etapa se trava trocando o status com `updateMany`
@@ -107,7 +119,13 @@ export async function avancarPesquisa(id: string, agora = Date.now()): Promise<b
         await lembrar(pesquisa, config, agora);
         break;
       case LEMBRADA:
-        await expirar(pesquisa, agora);
+        // Zerar o intervalo é também o botão de parada do último lembrete: a
+        // pesquisa que ainda não o recebeu vai direto para o fim.
+        if (pesquisa.ultimoLembreteEm == null && config.horasAteSegundoLembrete > 0) {
+          await relembrar(pesquisa, config, agora);
+        } else {
+          await expirar(pesquisa, agora);
+        }
         break;
       case RESPONDIDA:
         await agradecer(pesquisa, config, agora);
@@ -297,7 +315,11 @@ async function enviar(p: Pesquisa, config: NpsConfig, agora: number) {
   ]);
 }
 
-/** Sem nota até a hora do lembrete: confere a conversa ao vivo e lembra, uma vez. */
+/**
+ * Sem nota até a hora do 1º lembrete: confere a conversa ao vivo e lembra, uma
+ * vez. Com um lembrete só (`horasAteSegundoLembrete` em 0), ele já é o último:
+ * sai com o texto que avisa do encerramento, e o relógio passa a ser o de resolver.
+ */
 async function lembrar(p: Pesquisa, config: NpsConfig, agora: number) {
   const cliente = await clienteDaPesquisa(p);
   if (!cliente) {
@@ -325,12 +347,16 @@ async function lembrar(p: Pesquisa, config: NpsConfig, agora: number) {
     return;
   }
 
+  const outroDepois = config.horasAteSegundoLembrete > 0;
   const { count } = await db.pesquisaNps.updateMany({
     where: { id: p.id, status: AGUARDANDO },
     data: {
       status: LEMBRADA,
       lembreteEm: new Date(agora),
-      venceEm: new Date(agora + config.horasAteEncerrar * HORA),
+      ultimoLembreteEm: outroDepois ? null : new Date(agora),
+      venceEm: new Date(
+        agora + (outroDepois ? config.horasAteSegundoLembrete : config.horasAteEncerrar) * HORA,
+      ),
       tentativas: 0,
     },
   });
@@ -338,9 +364,98 @@ async function lembrar(p: Pesquisa, config: NpsConfig, agora: number) {
 
   let rastro = "lembrete enviado";
   try {
-    await cliente.enviarMensagem(conversa, config.textos.lembrete);
+    await cliente.enviarMensagem(
+      conversa,
+      outroDepois ? config.textos.lembrete : config.textos.ultimoLembrete,
+    );
   } catch (erro) {
     rastro = `o lembrete não saiu: ${mensagemDe(erro)}`;
+  }
+  await anotar(p, [rastro]);
+}
+
+/**
+ * Sem nota até a hora do último lembrete: confere a conversa ao vivo e manda o
+ * texto que avisa do encerramento, uma vez — no horário de envio e dentro da
+ * janela de 24 h do WhatsApp (`decidirUltimoLembrete`). Fora do horário, o
+ * relógio passa para a abertura seguinte; sem caber, a conversa só é resolvida.
+ */
+async function relembrar(p: Pesquisa, config: NpsConfig, agora: number) {
+  const cliente = await clienteDaPesquisa(p);
+  if (!cliente) {
+    await finalizar(p, FALHOU, "sem o robô do Chatwoot desta caixa — o último lembrete não saiu");
+    return;
+  }
+
+  const conversa = p.chatwootConversationId;
+  const [aoVivo, mensagens] = await Promise.all([
+    cliente.obterConversa(conversa),
+    cliente.listarMensagens(conversa),
+  ]);
+  if (ehResolvida(aoVivo.status)) {
+    await finalizar(p, EXPIRADA, "sem nota, e a conversa foi resolvida antes do último lembrete");
+    return;
+  }
+  const motivo = motivoParaNaoAgir({
+    conversa: aoVivo,
+    mensagens,
+    depoisDe: p.referenciaMensagemId ?? 0,
+    clienteImpede: true,
+  });
+  if (motivo) {
+    await finalizar(p, CANCELADA, `sem o último lembrete: ${motivo}`);
+    return;
+  }
+
+  // Só a volta que ainda não mandou o último lembrete: duas voltas, um envio.
+  const desta = { id: p.id, status: LEMBRADA, ultimoLembreteEm: null };
+  const decisao = decidirUltimoLembrete({
+    agora: new Date(agora),
+    ultimaDoCliente: ultimaMensagemDoCliente(mensagens),
+    config,
+  });
+
+  if (decisao.acao === "adiar") {
+    const { count } = await db.pesquisaNps.updateMany({
+      where: desta,
+      data: { venceEm: decisao.para, tentativas: 0 },
+    });
+    if (count === 1) {
+      await anotar(p, [
+        `último lembrete adiado para ${formatarData(decisao.para)} (fora do horário de envio)`,
+      ]);
+    }
+    return;
+  }
+
+  if (decisao.acao === "pular") {
+    const { count } = await db.pesquisaNps.updateMany({
+      where: desta,
+      data: { status: EXPIRADA, finalizadaEm: new Date(agora) },
+    });
+    if (count !== 1) return;
+    await anotar(p, [
+      `sem o último lembrete: ${decisao.motivo}`,
+      await resolver(cliente, conversa, "sem nota até o fim do prazo"),
+    ]);
+    return;
+  }
+
+  const { count } = await db.pesquisaNps.updateMany({
+    where: desta,
+    data: {
+      ultimoLembreteEm: new Date(agora),
+      venceEm: new Date(agora + config.horasAteEncerrar * HORA),
+      tentativas: 0,
+    },
+  });
+  if (count !== 1) return;
+
+  let rastro = "último lembrete enviado";
+  try {
+    await cliente.enviarMensagem(conversa, config.textos.ultimoLembrete);
+  } catch (erro) {
+    rastro = `o último lembrete não saiu: ${mensagemDe(erro)}`;
   }
   await anotar(p, [rastro]);
 }

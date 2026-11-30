@@ -1,6 +1,12 @@
 import { eventoChatwootSchema } from "@/server/integrations/chatwoot/eventos";
 import type { MensagemChatwoot } from "@/server/integrations/chatwoot/client";
 import { ehResolvida, humanidadeDoDono } from "@/server/integrations/chatwoot/regras";
+import {
+  dentroDoHorarioDeEnvio,
+  JANELA_LIMITE_H,
+  JANELA_SEGURA_H,
+  primeiroInstantePermitido,
+} from "@/server/followup-reserva/regras";
 import type { NpsConfig } from "./config";
 
 /**
@@ -164,6 +170,64 @@ export function motivoParaNaoAgir(args: {
   if (quem.equipe) return "alguém da equipe escreveu na conversa";
   if (args.clienteImpede && quem.cliente) return "o cliente escreveu outra coisa";
   return null;
+}
+
+export type DecisaoDoUltimoLembrete =
+  | { acao: "enviar" }
+  /** Fora do horário: o relógio passa para a abertura seguinte, sem mandar nada. */
+  | { acao: "adiar"; para: Date }
+  /** Não cabe mais: a conversa é resolvida sem ele. */
+  | { acao: "pular"; motivo: string };
+
+/**
+ * Se o último lembrete sai agora, fica para depois ou não sai.
+ *
+ * Pedido do Régis (30/11/2026): três pedidos de resposta, em vez de dois. O
+ * terceiro vem 6 h depois da pesquisa, e mais de um terço delas sai depois das
+ * 15 h: sem esta régua, o cliente receberia o lembrete às 23 h. As réguas são as
+ * do follow-up da reserva, que já estão em produção:
+ *
+ * - **Só no horário de envio** (`horaDeInicio` até antes de `horaDeFim`).
+ * - **Adiar só se a abertura seguinte cabe na janela de 24 h do WhatsApp**,
+ *   contada da última mensagem do cliente, com a folga de `JANELA_SEGURA_H`.
+ *   Sem saber quando o cliente escreveu (a mensagem não veio na página lida),
+ *   não adia: na dúvida, a conversa só é resolvida.
+ * - **Na hora de mandar, passou de `JANELA_LIMITE_H`, não manda**: a mensagem
+ *   livre pode não chegar mais. Sem a última mensagem do cliente, manda, como
+ *   o 1º lembrete sempre mandou.
+ */
+export function decidirUltimoLembrete(args: {
+  agora: Date;
+  ultimaDoCliente: Date | null;
+  config: Pick<NpsConfig, "horaDeInicio" | "horaDeFim">;
+}): DecisaoDoUltimoLembrete {
+  const { agora, ultimaDoCliente, config } = args;
+  const fimDaJanela = (horas: number) =>
+    ultimaDoCliente ? ultimaDoCliente.getTime() + horas * 60 * 60_000 : null;
+
+  if (dentroDoHorarioDeEnvio(agora, config)) {
+    const limite = fimDaJanela(JANELA_LIMITE_H);
+    if (limite != null && agora.getTime() > limite) {
+      return { acao: "pular", motivo: "passou a janela de 24 h do WhatsApp" };
+    }
+    return { acao: "enviar" };
+  }
+
+  const para = primeiroInstantePermitido(agora, config);
+  const segura = fimDaJanela(JANELA_SEGURA_H);
+  if (segura == null) {
+    return {
+      acao: "pular",
+      motivo: "fora do horário de envio, e não deu para saber se a janela de 24 h do WhatsApp ainda estaria aberta",
+    };
+  }
+  if (para.getTime() > segura) {
+    return {
+      acao: "pular",
+      motivo: "fora do horário de envio, e a janela de 24 h do WhatsApp fecha antes de ele abrir",
+    };
+  }
+  return { acao: "adiar", para };
 }
 
 export function respostaDaNota(nota: number, textos: NpsConfig["textos"]): string {

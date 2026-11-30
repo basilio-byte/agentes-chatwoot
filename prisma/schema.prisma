@@ -1263,7 +1263,8 @@ enum PesquisaNpsStatus {
   AGENDADA
   /// Enviada, esperando a nota. `venceEm` é a hora do lembrete.
   AGUARDANDO
-  /// Lembrete enviado, esperando a nota. `venceEm` é a hora de resolver.
+  /// Lembrete enviado, esperando a nota. Sem `ultimoLembreteEm`, `venceEm` é a
+  /// hora do último lembrete; com ele, a hora de resolver.
   LEMBRADA
   /// A nota chegou; falta responder e gravar no CRM.
   RESPONDIDA
@@ -1305,6 +1306,9 @@ model PesquisaNps {
   /// Maior id de mensagem ao enviar: "depois da pesquisa" é id maior que este.
   referenciaMensagemId   Int?
   lembreteEm             DateTime?
+  /// O lembrete que avisa do encerramento (pedido do Régis, 30/11/2026: três
+  /// pedidos de resposta). Com um lembrete só, é igual a `lembreteEm`.
+  ultimoLembreteEm       DateTime?
   nota                   Int?
   notaMensagemId         Int?
   respondidaEm           DateTime?

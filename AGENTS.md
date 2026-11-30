@@ -1302,7 +1302,8 @@ fixas e gravar um número — e levou 59 s e quatro idas ao modelo para gravar u
   rota de conta, grava a `PesquisaNps` AGENDADA → o robô da caixa desmarca,
   desatribui e manda as três mensagens → a nota chega pela rota do bot →
   resposta conforme a nota, e nota no campo NPS dos dois CRMs → conversa
-  resolvida. Sem nota: lembrete em 3 h, e resolve 1 h depois.
+  resolvida. Sem nota: 1º lembrete em 3 h, o último 3 h depois dele, e resolve
+  2 h depois do último — ver "Três pedidos de resposta", logo abaixo.
 - **O estado mora no banco e o vigia executa**, como nos prazos; a fila `nps` só
   adianta o relógio. Cada etapa se trava trocando o status com `updateMany`
   ANTES de falar com o cliente: nenhuma mensagem sai duas vezes, e uma queda no
@@ -1371,10 +1372,46 @@ fixas e gravar um número — e levou 59 s e quatro idas ao modelo para gravar u
   recebe a pesquisa em dobro. Desligar também é o botão de parada: o que estava
   em andamento é cancelado na etapa seguinte, sem agir.
 - **Os padrões são os do n8n, letra por letra** (`TEXTOS_PADRAO`), inclusive o
-  ".:" do convite; a tela edita os textos. O lembrete diz "1 hora": mudou
+  ".:" do convite; a tela edita os textos. Os dois lembretes não são: vieram
+  com o terceiro pedido (logo abaixo). O último diz "2 horas": mudou
   `horasAteEncerrar`, mude o texto.
 - **A tela lista as últimas 15 pesquisas** com situação, nota e o rastro do que
   foi feito (`resultado`), sem telefone nem nome.
+
+#### Três pedidos de resposta (30/11/2026)
+
+Pedido do Régis (task "Melhoria conversão do NPS"): *"ao total serão 3
+solicitações de resposta, pois não estamos tendo tantas respostas assim no
+chat"*. Medido antes: em 30 dias, 95 notas (77 antes do lembrete, 18 depois) e
+164 pesquisas sem nota — o lembrete converteu ~10% de quem o recebeu, e toda
+nota depois dele chegou em menos de 50 min.
+
+- **A pesquisa, o 1º lembrete (3 h) e o último (3 h depois, o mesmo
+  intervalo)**; sem nota, resolve 2 h depois do último. Nota em qualquer ponto
+  segue o caminho de sempre (resposta, CRM, resolver).
+- **Só o último promete encerrar.** O 1º dizia "encerrado após 1 hora", o que
+  passaria a ser mentira com outro lembrete vindo depois. O texto dele agora
+  diz "é só mandar um número de 1 a 5".
+- **`ultimoLembreteEm` separa as duas voltas de LEMBRADA**, sem status novo
+  (o índice parcial `PesquisaNps_uma_em_andamento` lista os status em andamento,
+  e um valor novo de enum só pode ser usado na migration seguinte: seriam duas
+  migrations e o índice refeito para nada). Nulo: o que vence é o
+  último lembrete; preenchido: a hora de resolver. A migration preencheu a
+  coluna das pesquisas já lembradas pela versão anterior: o lembrete delas tinha
+  prometido 1 h.
+- ⚠ **O último lembrete não sai à noite.** Mais de um terço das pesquisas sai
+  depois das 15 h, e 6 h depois seria entre 21 h e meia-noite. Fora de
+  `horaDeInicio`–`horaDeFim` (8 h–20 h), o relógio passa para a abertura
+  seguinte, se ela ainda couber na janela de 24 h do WhatsApp (22 h da última
+  mensagem do cliente, a régua do follow-up da reserva); sem caber, ou sem saber
+  quando o cliente escreveu, a conversa só é resolvida, sem o lembrete. O 1º
+  lembrete continua sem horário, como sempre foi (o mais tarde é ~21 h).
+- **`horasAteSegundoLembrete` em 0 volta ao comportamento de antes**: um
+  lembrete só, com o texto do último. Zerar com pesquisas no meio é o botão de
+  parada: a que ainda não recebeu o último vai direto para o fim.
+- **A config de produção foi migrada só no que estava no padrão anterior**
+  (texto do 1º lembrete e `horasAteEncerrar` 1 → 2). Formulário aberto antes do
+  deploy é recusado ao salvar (faltam os campos novos), não grava pela metade.
 
 #### No fim de um atendimento feito só pelo robô (17/11/2026)
 

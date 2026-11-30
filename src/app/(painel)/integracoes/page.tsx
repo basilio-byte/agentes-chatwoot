@@ -1235,11 +1235,19 @@ export default async function IntegracoesPage({
                     </li>
                     <li>
                       Sem nota: lembrete depois de{" "}
-                      {configNps.horasAteLembrete.toLocaleString("pt-BR")} h, e a
-                      conversa é resolvida{" "}
+                      {configNps.horasAteLembrete.toLocaleString("pt-BR")} h
+                      {configNps.horasAteSegundoLembrete > 0 ? (
+                        <>
+                          , o último{" "}
+                          {configNps.horasAteSegundoLembrete.toLocaleString("pt-BR")} h
+                          depois (só entre {configNps.horaDeInicio}h e{" "}
+                          {configNps.horaDeFim}h)
+                        </>
+                      ) : null}
+                      , e a conversa é resolvida{" "}
                       {configNps.horasAteEncerrar.toLocaleString("pt-BR")} h
-                      depois. Se uma pessoa assumir ou escrever antes, a pesquisa
-                      não faz mais nada.
+                      depois do último. Se uma pessoa assumir ou escrever antes,
+                      a pesquisa não faz mais nada.
                     </li>
                     <li>
                       Com nota: a resposta sai na hora, e a conversa é resolvida
@@ -1282,6 +1290,9 @@ export default async function IntegracoesPage({
                       campoDaNota: configNps.campoDaNota,
                       campoDoTelefone: configNps.campoDoTelefone,
                       horasAteLembrete: String(configNps.horasAteLembrete).replace(".", ","),
+                      horasAteSegundoLembrete: String(configNps.horasAteSegundoLembrete).replace(".", ","),
+                      horaDeInicio: String(configNps.horaDeInicio),
+                      horaDeFim: String(configNps.horaDeFim),
                       horasAteEncerrar: String(configNps.horasAteEncerrar).replace(".", ","),
                       minutosAposNota: String(configNps.minutosAposNota),
                       horasEntrePesquisas: String(configNps.horasEntrePesquisas),
@@ -1289,6 +1300,7 @@ export default async function IntegracoesPage({
                       textoConvite: configNps.textos.convite,
                       textoPergunta: configNps.textos.pergunta,
                       textoLembrete: configNps.textos.lembrete,
+                      textoUltimoLembrete: configNps.textos.ultimoLembrete,
                       textoNotaBaixa: configNps.textos.notaBaixa,
                       textoNotaAlta: configNps.textos.notaAlta,
                       automatica: configNps.automatica,

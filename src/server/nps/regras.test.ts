@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { TEXTOS_PADRAO } from "./config";
 import {
+  decidirUltimoLembrete,
   juntarRastro,
   lerNota,
   mensagemDoCliente,
@@ -239,5 +240,63 @@ describe("motivoParaNaoIniciar — a pesquisa no fim do atendimento do robô", (
     expect(motivoParaNaoIniciar({ ...base, telefoneRecente: 10954 })).toBe(
       "este telefone já recebeu a pesquisa nas últimas 24 h (conversa #10954)",
     );
+  });
+});
+
+describe("decidirUltimoLembrete — o terceiro pedido de resposta nunca à noite", () => {
+  // São Paulo é UTC-3: 30/11/2026 às H h em SP.
+  const emSP = (dia: number, hora: number, minuto = 0) =>
+    new Date(Date.UTC(2026, 10, dia, hora + 3, minuto));
+  const config = { horaDeInicio: 8, horaDeFim: 20 };
+
+  it("no horário, sai agora", () => {
+    expect(
+      decidirUltimoLembrete({ agora: emSP(30, 16), ultimaDoCliente: emSP(30, 9), config }),
+    ).toEqual({ acao: "enviar" });
+  });
+
+  it("no horário, sem saber quando o cliente escreveu, sai como o 1º lembrete sempre saiu", () => {
+    expect(decidirUltimoLembrete({ agora: emSP(30, 19, 59), ultimaDoCliente: null, config })).toEqual({
+      acao: "enviar",
+    });
+  });
+
+  it("pesquisa das 17 h: o último lembrete das 23 h fica para as 8 h do dia seguinte", () => {
+    expect(
+      decidirUltimoLembrete({ agora: emSP(30, 23), ultimaDoCliente: emSP(30, 16, 50), config }),
+    ).toEqual({ acao: "adiar", para: emSP(31, 8) });
+  });
+
+  it("às 20 h em ponto já não sai", () => {
+    const decisao = decidirUltimoLembrete({ agora: emSP(30, 20), ultimaDoCliente: emSP(30, 14), config });
+    expect(decisao.acao).toBe("adiar");
+  });
+
+  it("de madrugada, fica para as 8 h do mesmo dia", () => {
+    expect(
+      decidirUltimoLembrete({ agora: emSP(30, 1), ultimaDoCliente: emSP(29, 18), config }),
+    ).toEqual({ acao: "adiar", para: emSP(30, 8) });
+  });
+
+  it("a janela de 24 h do WhatsApp fecha antes das 8 h: não adia, a conversa só é resolvida", () => {
+    // O cliente escreveu às 9 h; 22 h depois são 7 h do dia seguinte.
+    const decisao = decidirUltimoLembrete({ agora: emSP(30, 21), ultimaDoCliente: emSP(30, 9), config });
+    expect(decisao.acao).toBe("pular");
+    expect(decisao.acao === "pular" && decisao.motivo).toContain("janela de 24 h");
+  });
+
+  it("fora do horário e sem saber quando o cliente escreveu: não adia às cegas", () => {
+    expect(decidirUltimoLembrete({ agora: emSP(30, 22), ultimaDoCliente: null, config }).acao).toBe(
+      "pular",
+    );
+  });
+
+  it("adiado e o vigia atrasou: passou de 23 h da última mensagem do cliente, não manda", () => {
+    expect(
+      decidirUltimoLembrete({ agora: emSP(31, 8, 30), ultimaDoCliente: emSP(30, 9), config }).acao,
+    ).toBe("pular");
+    expect(
+      decidirUltimoLembrete({ agora: emSP(31, 8, 30), ultimaDoCliente: emSP(30, 10), config }).acao,
+    ).toBe("enviar");
   });
 });

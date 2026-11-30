@@ -8,7 +8,12 @@ import { TEXTOS_PADRAO } from "./config";
  */
 
 type Linha = Record<string, unknown> & { id: string; status: string };
-type Msg = { id: number; message_type: number; sender?: { type?: string } | null };
+type Msg = {
+  id: number;
+  message_type: number;
+  sender?: { type?: string } | null;
+  created_at?: number;
+};
 type Chamada = { tipo: string; conversa: number; texto?: string; porta: string };
 
 const AGORA = 1_789_500_000_000;
@@ -398,14 +403,30 @@ describe("lembrete", () => {
     ];
   });
 
-  it("sem nota em 3 h, lembra uma vez e marca a hora de resolver", async () => {
+  it("sem nota em 3 h, lembra uma vez e marca a hora do último lembrete, 3 h depois", async () => {
     await avancarPesquisa("p1", AGORA);
     await avancarPesquisa("p1", AGORA + MIN);
 
     expect(aoCliente()).toEqual([TEXTOS_PADRAO.lembrete]);
     expect(linha().status).toBe("LEMBRADA");
-    expect((linha().venceEm as Date).getTime()).toBe(AGORA + HORA);
+    expect(linha().ultimoLembreteEm ?? null).toBeNull();
+    expect((linha().venceEm as Date).getTime()).toBe(AGORA + 3 * HORA);
     expect(linha().resultado).toBe("lembrete enviado");
+  });
+
+  it("com 0 h até o último, o 1º já é o último: avisa do encerramento e marca a hora de resolver", async () => {
+    integracaoNps = { enabled: true, config: { horasAteSegundoLembrete: 0 } };
+    await avancarPesquisa("p1", AGORA);
+
+    expect(aoCliente()).toEqual([TEXTOS_PADRAO.ultimoLembrete]);
+    expect((linha().ultimoLembreteEm as Date).getTime()).toBe(AGORA);
+    expect((linha().venceEm as Date).getTime()).toBe(AGORA + 2 * HORA);
+
+    // Na hora, resolve: não há outro lembrete.
+    await avancarPesquisa("p1", AGORA + 2 * HORA);
+    expect(aoCliente()).toEqual([TEXTOS_PADRAO.ultimoLembrete]);
+    expect(linha().status).toBe("EXPIRADA");
+    expect(resolvidas).toEqual([12345]);
   });
 
   it("uma pessoa assumiu: sem lembrete", async () => {
@@ -441,9 +462,131 @@ describe("lembrete", () => {
   });
 });
 
+describe("último lembrete — o terceiro pedido de resposta (Régis, 30/11/2026)", () => {
+  // São Paulo é UTC-3.
+  const emSP = (dia: number, hora: number, minuto = 0) =>
+    Date.UTC(2026, 10, dia, hora + 3, minuto);
+  /** A última mensagem do cliente, antes da pesquisa, num dado instante. */
+  const clienteEscreveuEm = (instante: number) => {
+    mensagens = [
+      ...MENSAGENS_ATE_105.map((m) =>
+        m.id === 104 ? { ...m, created_at: Math.floor(instante / 1000) } : m,
+      ),
+      ...[106, 107, 108, 109].map((id) => ({ id, message_type: 1, sender: { type: "agent_bot" } })),
+    ];
+  };
+
+  beforeEach(() => {
+    linhas = [
+      pesquisa({
+        status: "LEMBRADA",
+        portaAgentId: "porta-1",
+        referenciaMensagemId: 105,
+        lembreteEm: new Date(AGORA - 3 * HORA),
+      }),
+    ];
+    aoVivo = { status: "open", assigneeId: null, assigneeTipo: null, inboxId: 29, contactId: 555 };
+    clienteEscreveuEm(AGORA - 7 * HORA);
+  });
+
+  it("no horário, sai uma vez só e marca a hora de resolver, 2 h depois", async () => {
+    await avancarPesquisa("p1", AGORA);
+    await avancarPesquisa("p1", AGORA + MIN);
+
+    expect(aoCliente()).toEqual([TEXTOS_PADRAO.ultimoLembrete]);
+    expect(linha().status).toBe("LEMBRADA");
+    expect((linha().ultimoLembreteEm as Date).getTime()).toBe(AGORA);
+    expect((linha().venceEm as Date).getTime()).toBe(AGORA + 2 * HORA);
+    expect(linha().resultado).toBe("último lembrete enviado");
+    expect(resolvidas).toEqual([]);
+  });
+
+  it("2 h depois do último, sem nota, resolve", async () => {
+    await avancarPesquisa("p1", AGORA);
+    await avancarPesquisa("p1", AGORA + 2 * HORA);
+
+    expect(linha().status).toBe("EXPIRADA");
+    expect(resolvidas).toEqual([12345]);
+    expect(linha().resultado).toBe(
+      "último lembrete enviado · conversa resolvida (sem nota até o fim do prazo)",
+    );
+  });
+
+  it("o cliente escreveu outra coisa: sem o último lembrete, e o agente atende", async () => {
+    mensagens.push({ id: 110, message_type: 0, sender: { type: "contact" } });
+    await avancarPesquisa("p1", AGORA);
+
+    expect(linha().status).toBe("CANCELADA");
+    expect(linha().resultado).toBe("sem o último lembrete: o cliente escreveu outra coisa");
+    expect(chamadas).toEqual([]);
+  });
+
+  it("uma pessoa assumiu: sem o último lembrete", async () => {
+    aoVivo = { ...aoVivo, assigneeId: 21, assigneeTipo: "User" };
+    await avancarPesquisa("p1", AGORA);
+
+    expect(linha().status).toBe("CANCELADA");
+    expect(chamadas).toEqual([]);
+  });
+
+  it("às 23 h não manda nada: o relógio passa para as 8 h, e aí sai", async () => {
+    const noite = emSP(30, 23);
+    clienteEscreveuEm(emSP(30, 16, 50));
+    linhas[0].venceEm = new Date(noite - 1_000);
+
+    await avancarPesquisa("p1", noite);
+    expect(chamadas).toEqual([]);
+    expect(linha().status).toBe("LEMBRADA");
+    expect(linha().ultimoLembreteEm ?? null).toBeNull();
+    expect((linha().venceEm as Date).getTime()).toBe(emSP(31, 8));
+    expect(linha().resultado).toBe("último lembrete adiado para 01/12/2026, 08:00 (fora do horário de envio)");
+
+    // Antes das 8 h, nada.
+    await avancarPesquisa("p1", emSP(31, 7, 59));
+    expect(chamadas).toEqual([]);
+
+    await avancarPesquisa("p1", emSP(31, 8));
+    expect(aoCliente()).toEqual([TEXTOS_PADRAO.ultimoLembrete]);
+    expect((linha().venceEm as Date).getTime()).toBe(emSP(31, 10));
+  });
+
+  it("fora do horário, e a janela de 24 h fecha antes das 8 h: resolve sem o último lembrete", async () => {
+    const noite = emSP(30, 21);
+    clienteEscreveuEm(emSP(30, 9));
+    linhas[0].venceEm = new Date(noite - 1_000);
+
+    await avancarPesquisa("p1", noite);
+
+    expect(aoCliente()).toEqual([]);
+    expect(linha().status).toBe("EXPIRADA");
+    expect(resolvidas).toEqual([12345]);
+    expect(linha().resultado).toContain("sem o último lembrete: fora do horário de envio, e a janela de 24 h");
+    expect(linha().resultado).toContain("conversa resolvida");
+  });
+
+  it("zerar o intervalo com a pesquisa no meio é o botão de parada do último lembrete", async () => {
+    integracaoNps = { enabled: true, config: { horasAteSegundoLembrete: 0 } };
+    await avancarPesquisa("p1", AGORA);
+
+    expect(aoCliente()).toEqual([]);
+    expect(linha().status).toBe("EXPIRADA");
+    expect(resolvidas).toEqual([12345]);
+  });
+});
+
 describe("sem nota até o fim do prazo", () => {
   beforeEach(() => {
-    linhas = [pesquisa({ status: "LEMBRADA", portaAgentId: "porta-1", referenciaMensagemId: 105 })];
+    // O último lembrete já saiu — ou, lembrada pela versão anterior, o único,
+    // que prometia encerrar em 1 h (a migration de 30/11/2026 preenche a coluna).
+    linhas = [
+      pesquisa({
+        status: "LEMBRADA",
+        portaAgentId: "porta-1",
+        referenciaMensagemId: 105,
+        lembreteEm: new Date(AGORA - 2 * HORA),
+        ultimoLembreteEm: new Date(AGORA - 2 * HORA),
+      }),
+    ];
     aoVivo = { status: "open", assigneeId: null, assigneeTipo: null, inboxId: 29, contactId: 555 };
   });
 

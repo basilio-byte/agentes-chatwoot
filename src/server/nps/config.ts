@@ -17,8 +17,13 @@ export const TEXTOS_PADRAO = {
     "Vou te encaminhar uma pesquisa de satisfação com uma pergunta sobre o nosso atendimento e serviço.:",
   pergunta:
     "De 1 à 5, o quanto você indicaria o Seahub?\n\n1- ⭐\n2- ⭐⭐\n3- ⭐⭐⭐\n4- ⭐⭐⭐⭐\n5- ⭐⭐⭐⭐⭐",
+  // O 1º lembrete NÃO promete encerrar: outro vem depois (pedido do Régis,
+  // 30/11/2026). Quem avisa que a conversa vai ser encerrada é o último.
   lembrete:
-    "Olá! 👋 Consegue responder nossa pesquisa do último atendimento? Sua opinião nos ajuda a melhorar sempre. 💙\n\nEste atendimento será encerrado automaticamente após 1 hora.\nSe precisar falar conosco novamente, basta enviar uma nova mensagem.",
+    "Olá! 👋 Consegue responder nossa pesquisa do último atendimento? É só mandar um número de 1 a 5. Sua opinião nos ajuda a melhorar sempre. 💙",
+  // "2 horas" é o `horasAteEncerrar` padrão: mudou um, mude o outro.
+  ultimoLembrete:
+    "Oi! Passando só mais uma vez 😊 Sua nota de 1 a 5 para o nosso atendimento leva um segundinho e faz muita diferença para a gente. 💙\n\nEste atendimento será encerrado automaticamente após 2 horas.\nSe precisar falar conosco novamente, basta enviar uma nova mensagem.",
   notaBaixa:
     "Agradecemos sua avaliação e sentimos muito que sua experiência não tenha sido ideal.🙏 Queremos melhorar.\n\nPode nos contar o que aconteceu para ajustarmos rapidamente?",
   notaAlta:
@@ -40,8 +45,28 @@ export const npsConfigSchema = z.object({
   campoDaNota: z.string().trim().min(1).default("NPS"),
   campoDoTelefone: z.string().trim().min(1).default("CELULAR"),
   horasAteLembrete: z.number().min(0.25).max(48).default(3),
-  /** Depois do lembrete, sem nota, a conversa é resolvida. */
-  horasAteEncerrar: z.number().min(0.25).max(48).default(1),
+  /**
+   * Do 1º lembrete ao último: o terceiro pedido de resposta, contando a própria
+   * pesquisa (pedido do Régis, 30/11/2026: poucas respostas no chat). O mesmo
+   * intervalo da pesquisa ao 1º. 0 = um lembrete só, como era antes; aí ele sai
+   * com o texto do último, que é o que avisa do encerramento.
+   */
+  horasAteSegundoLembrete: z
+    .number()
+    .min(0)
+    .max(48)
+    .refine((h) => h === 0 || h >= 0.25)
+    .default(3),
+  /**
+   * O último lembrete só sai neste horário (São Paulo), de `horaDeInicio` até
+   * antes de `horaDeFim`. Mais de um terço das pesquisas sai depois das 15 h, e
+   * 6 h depois já é noite. Fora do horário, ele fica para a abertura seguinte se
+   * ainda couber na janela de 24 h do WhatsApp; senão, a conversa só é resolvida.
+   */
+  horaDeInicio: z.number().int().min(0).max(23).default(8),
+  horaDeFim: z.number().int().min(1).max(24).default(20),
+  /** Depois do ÚLTIMO lembrete, sem nota, a conversa é resolvida. */
+  horasAteEncerrar: z.number().min(0.25).max(48).default(2),
   /**
    * Depois da nota, a conversa é resolvida quando o cliente fica este tempo sem
    * escrever. Era 1 minuto no n8n; o usuário pediu 5 ou 10 (15/09/2026), para
@@ -64,11 +89,12 @@ export const npsConfigSchema = z.object({
       convite: texto(TEXTOS_PADRAO.convite),
       pergunta: texto(TEXTOS_PADRAO.pergunta),
       lembrete: texto(TEXTOS_PADRAO.lembrete),
+      ultimoLembrete: texto(TEXTOS_PADRAO.ultimoLembrete),
       notaBaixa: texto(TEXTOS_PADRAO.notaBaixa),
       notaAlta: texto(TEXTOS_PADRAO.notaAlta),
     })
     .default(TEXTOS_PADRAO),
-});
+}).refine((c) => c.horaDeFim > c.horaDeInicio, { path: ["horaDeFim"] });
 
 export type NpsConfig = z.infer<typeof npsConfigSchema>;
 
@@ -87,7 +113,10 @@ const ROTULOS: Record<string, string> = {
   listasDaNota: "Listas onde gravar a nota (até 5)",
   campoDaNota: "Campo da nota",
   campoDoTelefone: "Campo do telefone",
-  horasAteLembrete: "Horas até o lembrete (de 0,25 a 48)",
+  horasAteLembrete: "Horas até o 1º lembrete (de 0,25 a 48)",
+  horasAteSegundoLembrete: "Horas do 1º ao último lembrete (0, ou de 0,25 a 48)",
+  horaDeInicio: "Hora em que o último lembrete começa a poder sair (inteiro, de 0 a 23)",
+  horaDeFim: "Hora em que o último lembrete deixa de sair (inteiro, de 1 a 24, depois do início)",
   horasAteEncerrar: "Horas até encerrar sem nota (de 0,25 a 48)",
   minutosAposNota: "Minutos até encerrar depois da nota (inteiro, de 1 a 120)",
   horasEntrePesquisas: "Intervalo por telefone (inteiro, de 0 a 720 horas)",
@@ -95,7 +124,8 @@ const ROTULOS: Record<string, string> = {
   agradecimento: "Texto de agradecimento",
   convite: "Texto de convite",
   pergunta: "Texto da pergunta",
-  lembrete: "Texto do lembrete",
+  lembrete: "Texto do 1º lembrete",
+  ultimoLembrete: "Texto do último lembrete",
   notaBaixa: "Resposta à nota de 1 a 3",
   notaAlta: "Resposta à nota 4 ou 5",
 };
@@ -133,6 +163,9 @@ export function configDoFormulario(
     campoDaNota: valor("campoDaNota"),
     campoDoTelefone: valor("campoDoTelefone"),
     horasAteLembrete: numero("horasAteLembrete"),
+    horasAteSegundoLembrete: numero("horasAteSegundoLembrete"),
+    horaDeInicio: numero("horaDeInicio"),
+    horaDeFim: numero("horaDeFim"),
     horasAteEncerrar: numero("horasAteEncerrar"),
     minutosAposNota: numero("minutosAposNota"),
     horasEntrePesquisas: numero("horasEntrePesquisas"),
@@ -144,6 +177,7 @@ export function configDoFormulario(
       convite: valor("textoConvite"),
       pergunta: valor("textoPergunta"),
       lembrete: valor("textoLembrete"),
+      ultimoLembrete: valor("textoUltimoLembrete"),
       notaBaixa: valor("textoNotaBaixa"),
       notaAlta: valor("textoNotaAlta"),
     },

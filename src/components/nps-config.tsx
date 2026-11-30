@@ -11,6 +11,9 @@ export type ValoresNps = {
   campoDaNota: string;
   campoDoTelefone: string;
   horasAteLembrete: string;
+  horasAteSegundoLembrete: string;
+  horaDeInicio: string;
+  horaDeFim: string;
   horasAteEncerrar: string;
   minutosAposNota: string;
   horasEntrePesquisas: string;
@@ -18,6 +21,7 @@ export type ValoresNps = {
   textoConvite: string;
   textoPergunta: string;
   textoLembrete: string;
+  textoUltimoLembrete: string;
   textoNotaBaixa: string;
   textoNotaAlta: string;
   automatica: boolean;
@@ -100,7 +104,7 @@ export function NpsConfigForm({
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Horas até o lembrete" hint="Sem nota, o lembrete sai uma vez.">
+        <Field label="Horas até o 1º lembrete" hint="Contadas a partir da pesquisa.">
           <Input
             name="horasAteLembrete"
             inputMode="decimal"
@@ -108,7 +112,40 @@ export function NpsConfigForm({
             disabled={somenteLeitura}
           />
         </Field>
-        <Field label="Horas até resolver sem nota" hint="Contadas a partir do lembrete.">
+        <Field
+          label="Horas do 1º ao último lembrete"
+          hint="0 = um lembrete só, com o texto do último."
+        >
+          <Input
+            name="horasAteSegundoLembrete"
+            inputMode="decimal"
+            defaultValue={valores.horasAteSegundoLembrete}
+            disabled={somenteLeitura}
+          />
+        </Field>
+        <Field
+          label="Último lembrete só a partir das (hora)"
+          hint="Horário de São Paulo. Fora dele, fica para a manhã seguinte, se ainda couber na janela de 24 h do WhatsApp; senão, a conversa só é resolvida."
+        >
+          <Input
+            name="horaDeInicio"
+            inputMode="numeric"
+            defaultValue={valores.horaDeInicio}
+            disabled={somenteLeitura}
+          />
+        </Field>
+        <Field label="…e antes das (hora)" hint="Às 20, por exemplo, o último lembrete sai até 19h59.">
+          <Input
+            name="horaDeFim"
+            inputMode="numeric"
+            defaultValue={valores.horaDeFim}
+            disabled={somenteLeitura}
+          />
+        </Field>
+        <Field
+          label="Horas até resolver sem nota"
+          hint="Contadas a partir do último lembrete. O texto dele diz este número: mudou aqui, mude lá."
+        >
           <Input
             name="horasAteEncerrar"
             inputMode="decimal"
@@ -164,12 +201,14 @@ export function NpsConfigForm({
       <div className="space-y-4 border-t border-line pt-4">
         <p className="text-sm text-muted">
           Os textos saem nesta ordem: os três primeiros juntos, ao marcar o
-          checkbox; o lembrete, se não houver nota; a resposta, conforme a nota.
+          checkbox; sem nota, o 1º lembrete e depois o último, que avisa do
+          encerramento; a resposta, conforme a nota.
         </p>
         {texto("textoAgradecimento", "1. Agradecimento", 3)}
         {texto("textoConvite", "2. Convite", 2)}
         {texto("textoPergunta", "3. Pergunta", 7)}
-        {texto("textoLembrete", "Lembrete", 5)}
+        {texto("textoLembrete", "1º lembrete", 3, "Não prometa encerrar aqui: o último lembrete ainda vem.")}
+        {texto("textoUltimoLembrete", "Último lembrete", 5)}
         {texto("textoNotaBaixa", "Resposta à nota de 1 a 3", 4)}
         {texto("textoNotaAlta", "Resposta à nota 4 ou 5", 4)}
       </div>
