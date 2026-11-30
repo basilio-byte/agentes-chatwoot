@@ -2209,6 +2209,11 @@ conferia tudo à mão. Regras puras e testadas em `extras/regras.ts` e
   dias antes a 7 depois do pedido. ⚠ **Nenhuma é consertada**: ano errado não
   vira o certo por palpite, e o pedido vai para conferência dizendo o que estava
   escrito.
+- ⚠⚠ **Os extras do Sebrae e do Seahub são SUBTAREFAS** de "EXTRAS - SEBRAE" /
+  "EXTRAS - SEAHUB", e `GET /list/{id}/task` omite subtarefa sem `subtasks=true`
+  — sem erro nenhum. A primeira rodada real (30/11/2026) leu 163 tarefas e não
+  viu nenhum deles; o pai, sem ID CLIENTE, ficou "fora" e parecia tudo certo.
+  `incluirSubtarefas` existe por isso, e o teste do cliente o trava.
 - **Feriados**: os nacionais são do código (com a Sexta-feira Santa pela
   Páscoa); os de Natal e do RN ficam na tela (`dd/mm`, `dd/mm/aaaa`, "carnaval",
   "corpus christi"). ⚠ Os padrões (06/01, 03/10, 21/11) foram montados por nós:

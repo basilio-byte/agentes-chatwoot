@@ -62,6 +62,12 @@ export type OpcoesBusca = {
   camposPersonalizados?: { field_id: string; operator: "="; value: string }[];
   /** Só as tarefas criadas depois deste instante (ms). */
   criadasDepoisDe?: number;
+  /**
+   * ⚠ Sem isto a listagem NÃO traz subtarefa (`subtasks=true`), sem erro nenhum.
+   * Os pedidos de extra do Sebrae e do Seahub são subtarefas de "EXTRAS - …" e
+   * ficavam invisíveis (achado em 30/11/2026, na primeira rodada real).
+   */
+  incluirSubtarefas?: boolean;
 };
 
 /**
@@ -192,6 +198,7 @@ export class ClickUpClient {
     opcoes.assignees?.forEach((a) => q.append("assignees[]", String(a)));
     opcoes.tags?.forEach((t) => q.append("tags[]", t));
     if (opcoes.criadasDepoisDe) q.set("date_created_gt", String(opcoes.criadasDepoisDe));
+    if (opcoes.incluirSubtarefas) q.set("subtasks", "true");
 
     return this.requisitar<{ tasks: ClickUpTarefa[] }>(
       `/list/${listId}/task?${q}`,

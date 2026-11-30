@@ -118,6 +118,24 @@ describe("tarefas", () => {
     expect(url.searchParams.get("include_closed")).toBe("true");
     expect(url.searchParams.get("page")).toBe("0");
   });
+
+  it("lista a lista com subtarefas e corte por criação só quando pedido", async () => {
+    await cliente().listarTarefasDaLista("211131380", {
+      incluirFechadas: true,
+      incluirSubtarefas: true,
+      criadasDepoisDe: 1_790_000_000_000,
+    });
+    await cliente().listarTarefasDaLista("211131380");
+
+    const com = new URL(chamadas[0].url);
+    expect(com.pathname).toBe("/api/v2/list/211131380/task");
+    // Sem `subtasks=true` a API omite subtarefa, sem erro nenhum.
+    expect(com.searchParams.get("subtasks")).toBe("true");
+    expect(com.searchParams.get("date_created_gt")).toBe("1790000000000");
+    const sem = new URL(chamadas[1].url);
+    expect(sem.searchParams.has("subtasks")).toBe(false);
+    expect(sem.searchParams.has("date_created_gt")).toBe(false);
+  });
 });
 
 describe("comentários", () => {

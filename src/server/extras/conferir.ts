@@ -186,6 +186,8 @@ async function rodar(agora: Date, config: ExtrasConfig, pausa: number): Promise<
       page,
       incluirFechadas: true,
       criadasDepoisDe: desde,
+      // ⚠ Os extras do Sebrae e do Seahub são SUBTAREFAS de "EXTRAS - …".
+      incluirSubtarefas: true,
     });
     tarefas.push(...(tasks ?? []).map(tarefaDoPedido));
     if ((tasks ?? []).length < 100) break;

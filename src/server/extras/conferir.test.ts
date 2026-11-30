@@ -33,6 +33,7 @@ let vendasPorCliente: Record<number, Record<string, unknown>[]>;
 let conexaFalha: boolean;
 let idasAoConexa: number;
 let escritas: string[];
+let opcoesDaListagem: Record<string, unknown>[];
 
 vi.mock("@/lib/db", () => ({
   db: {
@@ -81,9 +82,10 @@ vi.mock("@/server/integrations/clickup/campos-da-tarefa", () => ({
 vi.mock("@/server/integrations/clickup/sistema", () => ({
   abrirClickUp: async () => ({
     cliente: {
-      listarTarefasDaLista: async (_lista: string, { page }: { page: number }) => ({
-        tasks: page === 0 ? tarefas : [],
-      }),
+      listarTarefasDaLista: async (_lista: string, opcoes: { page: number }) => {
+        opcoesDaListagem.push(opcoes);
+        return { tasks: opcoes.page === 0 ? tarefas : [] };
+      },
       adicionarTag: async (id: string, tag: string) => {
         escritas.push(`tag+ ${id} ${tag}`);
       },
@@ -138,6 +140,7 @@ beforeEach(() => {
   pedidos = new Map();
   resumos = new Map();
   escritas = [];
+  opcoesDaListagem = [];
   idasAoConexa = 0;
   conexaFalha = false;
   // Sábado 28/11/2026: R$ 65 por turno.
@@ -168,6 +171,11 @@ describe("rodada dos extras", () => {
     expect(pedidos.get("caro")?.situacao).toBe("conferir");
     expect(pedidos.get("obra")?.situacao).toBe("fora");
     expect(escritas).toEqual([]);
+  });
+
+  it("lê as subtarefas e as fechadas: os extras do Sebrae e do Seahub são subtarefas", async () => {
+    await rodar();
+    expect(opcoesDaListagem[0]).toMatchObject({ incluirSubtarefas: true, incluirFechadas: true });
   });
 
   it("sem mudança na tarefa, a rodada seguinte não volta ao Conexa", async () => {
