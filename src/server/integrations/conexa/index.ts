@@ -15,7 +15,7 @@ import {
 } from "./entrada";
 import { conferirHorario, instanteEmSaoPaulo } from "./agenda";
 import { linksDoContrato } from "./cobranca-do-contrato";
-import { escolherSolicitante, pessoaDaApi } from "./solicitante";
+import { escolherSolicitante, pessoaDaApi, pessoaParaCadastrar } from "./solicitante";
 import {
   cadastroExistente,
   contratoExistente,
@@ -554,11 +554,17 @@ export const conexaIntegration: IntegrationDefinition = {
           cpf?: string;
         };
         const { cliente } = contexto(ctx);
+        // ⚠ O CPF de uma pessoa vinculada PROVA a identidade do cliente
+        // (`identidade.ts`): cadastrar pessoa num cliente que a conversa não
+        // provou deixaria qualquer um se vincular a uma empresa e falar por ela.
+        const identidade = await conferirIdentidade(cliente, args.clienteId, ctx);
+        if (!identidade.ok) return { criado: false, ...identidade.recusa };
         const { id } = await cliente.criarPessoa(
           semVazios({
             customerId: args.clienteId,
             name: args.nome,
-            email: args.email,
+            // A API quer LISTA (`emails`): `email` solto seria campo que não existe.
+            emails: args.email ? [args.email] : undefined,
             cpf: args.cpf?.replace(/\D/g, ""),
           }),
         );
@@ -1040,6 +1046,16 @@ export const conexaIntegration: IntegrationDefinition = {
           .describe(
             "Id da pessoa que vai usar a sala. Sem ele, se o cliente tiver uma pessoa só, é ela; com mais de uma, a ferramenta devolve a lista para você escolher.",
           ),
+        nomeDeQuemUsa: z
+          .string()
+          .optional()
+          .describe(
+            "Só quando a ferramenta disser que o cliente não tem nenhuma pessoa cadastrada: nome completo de quem vai usar a sala. A ferramenta cadastra a pessoa e reserva.",
+          ),
+        cpfDeQuemUsa: z
+          .string()
+          .optional()
+          .describe("Junto com nomeDeQuemUsa: o CPF dessa pessoa, como o cliente escreveu."),
         observacoes: z.string().optional(),
       }),
       async execute(entrada, ctx) {
@@ -1050,6 +1066,8 @@ export const conexaIntegration: IntegrationDefinition = {
           inicio: string;
           fim: string;
           solicitanteId?: number;
+          nomeDeQuemUsa?: string;
+          cpfDeQuemUsa?: string;
           observacoes?: string;
         };
         const { cliente, config } = contexto(ctx);
@@ -1140,6 +1158,7 @@ export const conexaIntegration: IntegrationDefinition = {
         // o agente decidir (`solicitante.ts`). Quem provou a identidade com o
         // PRÓPRIO CPF de pessoa vinculada é quem vai usar a sala.
         let solicitanteId = args.solicitanteId ?? identidade.pessoaId;
+        let pessoaCadastrada: { id: number; nome: string } | undefined;
         if (!solicitanteId) {
           let pessoas: Awaited<ReturnType<typeof cliente.listarPessoas>>;
           try {
@@ -1156,11 +1175,56 @@ export const conexaIntegration: IntegrationDefinition = {
             !pessoas.temMais,
           );
           if (escolha.tipo === "nenhuma") {
-            return {
-              criada: false,
-              erro: "O cliente não tem nenhuma pessoa ativa vinculada no Conexa, e a reserva exige uma — não reservei.",
-              comoSeguir: "Encaminhe para a equipe cadastrar no Conexa a pessoa que vai usar a sala.",
-            };
+            // ⚠ É o cadastro de EMPRESA novo: nasce sem pessoa no Conexa
+            // (`pessoaParaCadastrar`). Com nome e CPF de quem usa a sala,
+            // escritos pelo cliente, a pessoa é cadastrada aqui mesmo.
+            if (!args.nomeDeQuemUsa && !args.cpfDeQuemUsa) {
+              return {
+                criada: false,
+                erro: "Este cliente ainda não tem nenhuma pessoa cadastrada no Conexa (acontece com cadastro de empresa novo), e a reserva exige uma — não reservei.",
+                comoSeguir:
+                  "Peça ao cliente o nome completo e o CPF de quem vai usar a sala e chame de novo com nomeDeQuemUsa e cpfDeQuemUsa: a ferramenta cadastra a pessoa e faz a reserva. Não passe para a equipe só por isso.",
+              };
+            }
+            const nova = pessoaParaCadastrar({
+              nome: args.nomeDeQuemUsa,
+              cpf: args.cpfDeQuemUsa,
+              exigencia: exigenciaDeIdentidade(ctx),
+            });
+            if (!nova.ok) {
+              return {
+                criada: false,
+                erro: `Não cadastrei a pessoa nem reservei: ${nova.motivo}.`,
+                comoSeguir:
+                  "Corrija com o cliente e chame de novo com nomeDeQuemUsa e cpfDeQuemUsa.",
+              };
+            }
+            try {
+              const { id } = await cliente.criarPessoa({
+                customerId: args.clienteId,
+                ...nova.corpo,
+              });
+              pessoaCadastrada = { id, nome: nova.corpo.name };
+            } catch (erro) {
+              const motivo = erro instanceof Error ? erro.message : String(erro);
+              if (ehRecusaDaApi(erro)) {
+                return {
+                  criada: false,
+                  erro: `O Conexa recusou cadastrar a pessoa (${motivo.slice(0, 200)}) — não reservei.`,
+                  comoSeguir: "Encaminhe para a equipe cadastrar no Conexa a pessoa que vai usar a sala.",
+                };
+              }
+              // Chamar de novo é seguro: a ferramenta relê as pessoas antes de
+              // cadastrar, e a que entrou é usada em vez de virar outra.
+              return {
+                criada: false,
+                resultado: "indeterminado",
+                erro: `O Conexa não confirmou o cadastro da pessoa (${motivo.slice(0, 200)}) — não reservei.`,
+                comoSeguir:
+                  "Chame de novo do mesmo jeito em instantes: antes de cadastrar, a ferramenta confere se a pessoa já entrou.",
+              };
+            }
+            solicitanteId = pessoaCadastrada.id;
           }
           if (escolha.tipo === "varias") {
             return {
@@ -1174,8 +1238,16 @@ export const conexaIntegration: IntegrationDefinition = {
                 "Chame de novo com solicitanteId. Se o nome de uma delas for o da pessoa com quem você está falando, use essa; senão, pergunte ao cliente quem vai usar a sala.",
             };
           }
-          solicitanteId = escolha.id;
+          if (escolha.tipo === "uma") solicitanteId = escolha.id;
         }
+        if (!solicitanteId) throw new Error("reserva sem a pessoa que vai usar a sala");
+        const cadastroDaPessoa = pessoaCadastrada
+          ? {
+              pessoaCadastrada,
+              observacaoDaPessoa:
+                "A pessoa que vai usar a sala foi cadastrada no Conexa junto com a reserva.",
+            }
+          : {};
 
         let id: number;
         try {
@@ -1200,11 +1272,12 @@ export const conexaIntegration: IntegrationDefinition = {
         // a sala e o horário da confirmação ao cliente.
         try {
           const reserva = semVazios(formatarReserva(await cliente.obterReserva(id)));
-          return { criada: true, reserva };
+          return { criada: true, reserva, ...cadastroDaPessoa };
         } catch {
           return {
             criada: true,
             reservaId: id,
+            ...cadastroDaPessoa,
             aviso:
               "A reserva foi criada, mas não consegui ler de volta o que o Conexa gravou. Confira com conexa_ver_reserva antes de dizer sala e horário ao cliente.",
           };

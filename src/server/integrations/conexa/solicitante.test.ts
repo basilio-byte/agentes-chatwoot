@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { escolherSolicitante, pessoaDaApi } from "./solicitante";
+import { escolherSolicitante, pessoaDaApi, pessoaParaCadastrar } from "./solicitante";
 
 describe("pessoaDaApi", () => {
   it("o id vem de personId ou de id", () => {
@@ -39,5 +39,58 @@ describe("escolherSolicitante", () => {
 
   it("id que não é inteiro positivo não é pessoa", () => {
     expect(escolherSolicitante([{ id: Number.NaN }, { id: 9 }], true)).toEqual({ tipo: "uma", id: 9 });
+  });
+});
+
+describe("pessoaParaCadastrar — a empresa nova que não tem ninguém para usar a sala", () => {
+  // CPF público com dígito válido (o mesmo dos testes de identidade).
+  const CPF = "792.221.104-04";
+  const livre = { tipo: "livre" } as const;
+  const naConversa = (...falas: string[]) => ({ tipo: "provar", falasDoCliente: falas }) as const;
+
+  it("nome completo e CPF escrito pelo cliente: cadastra, com o CPF só em dígitos", () => {
+    expect(
+      pessoaParaCadastrar({
+        nome: "  Maria   Exemplo ",
+        cpf: CPF,
+        exigencia: naConversa("CNPJ 00.394.460/0058-87", `cpf: ${CPF}`),
+      }),
+    ).toEqual({ ok: true, corpo: { name: "Maria Exemplo", cpf: "79222110404" } });
+  });
+
+  it("só o primeiro nome não basta: é quem entra no prédio", () => {
+    const r = pessoaParaCadastrar({ nome: "Maria", cpf: CPF, exigencia: livre });
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.motivo).toContain("nome completo");
+  });
+
+  it("CPF com dígito errado é recusado, mesmo escrito pelo cliente", () => {
+    const r = pessoaParaCadastrar({
+      nome: "Maria Exemplo",
+      cpf: "792.221.104-05",
+      exigencia: naConversa("792.221.104-05"),
+    });
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.motivo).toContain("não é válido");
+  });
+
+  it("⚠ CPF que o cliente não escreveu não vira pessoa — ela passaria a provar a identidade da empresa", () => {
+    const r = pessoaParaCadastrar({
+      nome: "Maria Exemplo",
+      cpf: CPF,
+      exigencia: naConversa("CNPJ 00.394.460/0058-87"),
+    });
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.motivo).toContain("não escreveu");
+  });
+
+  it("na mesa, no gatilho e no agendamento quem pede é a equipe: basta ser válido", () => {
+    expect(pessoaParaCadastrar({ nome: "Maria Exemplo", cpf: CPF, exigencia: livre }).ok).toBe(true);
+  });
+
+  it("turno em segundo plano não cadastra ninguém", () => {
+    expect(
+      pessoaParaCadastrar({ nome: "Maria Exemplo", cpf: CPF, exigencia: { tipo: "semCliente" } }).ok,
+    ).toBe(false);
   });
 });

@@ -3440,8 +3440,24 @@ com mock — e mock aceita qualquer corpo. A tradução de ida é pura e testada
   lê as pessoas do cliente (`conexa/solicitante.ts`): uma ativa só, usa ela;
   mais de uma, ou lista que não veio inteira, devolve as opções e NÃO grava —
   quem usa a sala define quem entra no prédio, e isso não vira palpite; nenhuma,
-  manda a equipe cadastrar. Pessoa sem a marca de ativa conta como ativa: a
-  listagem pode não trazer o campo.
+  pede nome e CPF de quem vai usar (ver logo abaixo). Pessoa sem a marca de ativa
+  conta como ativa: a listagem pode não trazer o campo.
+- ⚠ **Cadastro de EMPRESA nasce sem pessoa no Conexa; o de pessoa física, não.**
+  Medido em 30/11/2026 (chamado do Diego, conversa 14955): das reservas de
+  clientes que os agentes cadastraram em 90 dias, as duas de empresa falharam com
+  "nenhuma pessoa ativa" e nenhuma de pessoa física. O agente tinha a agenda livre
+  e passava à equipe só para alguém cadastrar a pessoa. Hoje, sem pessoa nenhuma,
+  `conexa_criar_reserva` pede `nomeDeQuemUsa` e `cpfDeQuemUsa` e, com eles,
+  cadastra a pessoa (`POST /person`) e reserva na mesma chamada
+  (`pessoaParaCadastrar`, em `solicitante.ts`). Nome completo, CPF com dígito
+  certo e, na conversa, **o CPF escrito pelo próprio cliente**: o CPF de pessoa
+  vinculada passa a provar a identidade da empresa, e um número que o modelo leu
+  noutro lugar não pode virar essa prova. Cliente que já tem pessoa ignora os
+  dois campos. Falha do servidor no cadastro da pessoa não reserva, e chamar de
+  novo é seguro: as pessoas são relidas antes. ⚠ **`conexa_criar_pessoa` passou a
+  exigir a mesma prova de identidade** (nenhum agente a tem; sem a trava, quem a
+  ganhasse poderia vincular qualquer um a uma empresa) e a mandar `emails` em
+  lista, como a API pede.
 - ⚠ **`conexa_criar_reserva` confere o conflito NO CÓDIGO antes de gravar**
   (`conexa/agenda.ts`, puro e testado). O Conexa não recusa sobreposição de
   forma clara, e até 16/09/2026 o único freio era a instrução de consultar a

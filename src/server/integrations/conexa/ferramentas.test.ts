@@ -396,12 +396,88 @@ describe("conexa_criar_reserva", () => {
       expect(gravacao()).toBeUndefined();
     });
 
-    it("nenhuma pessoa: manda a equipe cadastrar, e NÃO grava", async () => {
+    it("nenhuma pessoa (empresa nova): pede nome e CPF de quem usa a sala, e NÃO grava", async () => {
       agendaLivreE(() => pessoasCom());
       const r = await criar();
       expect(r.criada).toBe(false);
-      expect(String(r.comoSeguir)).toContain("cadastrar");
+      expect(String(r.comoSeguir)).toContain("nomeDeQuemUsa");
+      expect(String(r.comoSeguir)).toContain("Não passe para a equipe");
       expect(gravacao()).toBeUndefined();
+    });
+
+    // ⚠ Chamado do Diego (27/11/2026, conversa 14955): cadastro de EMPRESA nasce
+    // sem pessoa no Conexa, e o agente passava à equipe uma reserva com a agenda
+    // livre só para alguém cadastrar a pessoa.
+    describe("cadastrar quem usa a sala, quando o cliente não tem ninguém", () => {
+      const comNome = { ...pedido, nomeDeQuemUsa: "Maria Exemplo", cpfDeQuemUsa: "792.221.104-04" };
+      const ehOCadastroDaPessoa = (c: Chamada) => c.metodo === "POST" && c.url.pathname.endsWith("/person");
+      const ehAGravacaoDaReserva = (c: Chamada) =>
+        c.metodo === "POST" && c.url.pathname.endsWith("/room/booking");
+      const semNinguem = (pessoa: () => { status?: number; corpo: unknown }) =>
+        responder((c) =>
+          ehAsPessoas(c)
+            ? pessoasCom()
+            : ehAAgenda(c)
+              ? agendaCom()
+              : ehOCadastroDaPessoa(c)
+                ? pessoa()
+                : c.metodo === "POST"
+                  ? { corpo: { id: 28400 } }
+                  : { corpo: reserva(28400) },
+        );
+      const reservarCom = (entrada: Record<string, unknown>) =>
+        tool("conexa_criar_reserva").execute(entrada, ctx()) as Promise<Record<string, unknown>>;
+
+      it("com nome e CPF, cadastra a pessoa no cliente e reserva no nome dela", async () => {
+        semNinguem(() => ({ corpo: { id: 901 } }));
+        const r = await reservarCom(comNome);
+
+        expect(r.criada).toBe(true);
+        expect(r.pessoaCadastrada).toEqual({ id: 901, nome: "Maria Exemplo" });
+        expect(chamadas.find(ehOCadastroDaPessoa)?.corpo).toEqual({
+          customerId: 975,
+          name: "Maria Exemplo",
+          cpf: "79222110404",
+        });
+        expect(chamadas.find(ehAGravacaoDaReserva)?.corpo).toMatchObject({ personId: 901 });
+      });
+
+      it("cliente que já tem pessoa: nome e CPF são ignorados, ninguém é cadastrado", async () => {
+        agendaLivreE(() => pessoasCom(PESSOA));
+        const r = await reservarCom(comNome);
+        expect(r.criada).toBe(true);
+        expect(chamadas.some(ehOCadastroDaPessoa)).toBe(false);
+        expect(gravacao()?.corpo).toMatchObject({ personId: 777 });
+      });
+
+      it("CPF inválido ou nome incompleto: não cadastra nem reserva", async () => {
+        for (const errado of [
+          { cpfDeQuemUsa: "792.221.104-05" },
+          { nomeDeQuemUsa: "Maria" },
+        ]) {
+          semNinguem(() => ({ corpo: { id: 901 } }));
+          const r = await reservarCom({ ...comNome, ...errado });
+          expect(r.criada).toBe(false);
+          expect(chamadas.some((c) => c.metodo === "POST")).toBe(false);
+        }
+      });
+
+      it("o Conexa recusa a pessoa: não reserva e manda para a equipe", async () => {
+        semNinguem(() => ({ status: 400, corpo: { message: "Cpf invalid" } }));
+        const r = await reservarCom(comNome);
+        expect(r.criada).toBe(false);
+        expect(String(r.erro)).toContain("recusou cadastrar a pessoa");
+        expect(chamadas.some(ehAGravacaoDaReserva)).toBe(false);
+      });
+
+      it("falha do servidor no cadastro da pessoa: não reserva, e chamar de novo é seguro", async () => {
+        semNinguem(() => ({ status: 502, corpo: { message: "Bad Gateway" } }));
+        const r = await reservarCom(comNome);
+        expect(r.criada).toBe(false);
+        expect(r.resultado).toBe("indeterminado");
+        expect(String(r.comoSeguir)).toContain("confere se a pessoa já entrou");
+        expect(chamadas.some(ehAGravacaoDaReserva)).toBe(false);
+      });
     });
 
     it("não conseguir ler as pessoas recusa, em vez de gravar sem ela", async () => {
@@ -825,6 +901,7 @@ describe("prova de identidade de quem conversa", () => {
       }
       if (rota === "/room/bookings") return { corpo: { data: [], pagination: { hasNext: false } } };
       if (metodo === "POST" && rota === "/room/booking") return { corpo: { id: 28400 } };
+      if (metodo === "POST" && rota === "/person") return { corpo: { id: 901 } };
       if (rota === "/room/booking/28400") {
         return { corpo: { ...reserva(28400), saleId: 190001, status: "notBilled", isBilled: false } };
       }
@@ -905,6 +982,59 @@ describe("prova de identidade de quem conversa", () => {
     expect(r.criada).toBe(true);
     // Duas pessoas no cadastro, e mesmo assim não perguntou: a prova disse quem é.
     expect(chamadas.find((c) => c.metodo === "POST")?.corpo).toMatchObject({ personId: 778 });
+  });
+
+  describe("empresa nova, sem ninguém para usar a sala (Diego, conversa 14955)", () => {
+    const empresaSemPessoa = () =>
+      conexa({
+        cliente: clienteDaApi({ naturalPerson: undefined, legalPerson: { cnpj: CNPJ } }),
+        pessoas: [],
+      });
+    const comQuemUsa = { ...pedido, nomeDeQuemUsa: "Maria Exemplo", cpfDeQuemUsa: CPF };
+
+    it("CNPJ e CPF escritos pelo cliente: cadastra a pessoa e reserva", async () => {
+      empresaSemPessoa();
+      const r = (await tool("conexa_criar_reserva").execute(
+        comQuemUsa,
+        naConversa([{ role: "user", content: `Empresa X ${CNPJ}` }, { role: "user", content: `Cpf: ${CPF}` }]),
+      )) as Record<string, unknown>;
+
+      expect(r.criada).toBe(true);
+      expect(rotas()).toContain("POST /person");
+    });
+
+    it("⚠ CPF que o cliente não escreveu: não cadastra nem reserva", async () => {
+      empresaSemPessoa();
+      const r = (await tool("conexa_criar_reserva").execute(
+        comQuemUsa,
+        naConversa([{ role: "user", content: `Empresa X ${CNPJ}` }]),
+      )) as Record<string, unknown>;
+
+      expect(r.criada).toBe(false);
+      expect(String(r.erro)).toContain("não escreveu");
+      expect(gravou()).toBe(false);
+    });
+  });
+
+  it("conexa_criar_pessoa também exige a prova: senão qualquer um se vincularia a uma empresa", async () => {
+    conexa();
+    const semProva = (await tool("conexa_criar_pessoa").execute(
+      { clienteId: 975, nome: "Impostor Exemplo", cpf: "017.316.314-99" },
+      naConversa([{ role: "user", content: "trabalho na empresa do César" }]),
+    )) as Record<string, unknown>;
+    expect(semProva.criado).toBe(false);
+    expect(gravou()).toBe(false);
+
+    conexa();
+    await tool("conexa_criar_pessoa").execute(
+      { clienteId: 975, nome: "Maria Exemplo", email: "maria@exemplo.com" },
+      naConversa([{ role: "user", content: CPF }]),
+    );
+    // A API quer a LISTA `emails`; `email` solto seria campo inexistente.
+    expect(chamadas.find((c) => c.metodo === "POST")?.corpo).toMatchObject({
+      customerId: 975,
+      emails: ["maria@exemplo.com"],
+    });
   });
 
   it("CPF de pessoa INATIVA não fala mais pela empresa", async () => {
