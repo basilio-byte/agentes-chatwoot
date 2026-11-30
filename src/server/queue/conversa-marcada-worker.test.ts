@@ -53,6 +53,37 @@ let execucao: {
   resultado?: { runId: string; toolCalls: unknown[]; iteracoes: number };
   erro?: Error & { runId?: string };
 };
+/** O Redis da trava: chave → valor. `null` = fora do ar. */
+let redis: Map<string, string> | null;
+let reagendados: { dados: JobConversaMarcada; espera?: number }[];
+/** A trava como estava no instante em que o agente rodou. */
+let travaDuranteOTurno: string | undefined;
+const TRAVA = "checkbox:rodando:crm-comercial:12345";
+
+vi.mock("./conexao", () => ({
+  getRedis: () => ({
+    set: async (chave: string, valor: string, ..._opcoes: unknown[]) => {
+      if (!redis) throw new Error("Redis fora do ar");
+      if (redis.has(chave)) return null;
+      redis.set(chave, valor);
+      return "OK";
+    },
+    get: async (chave: string) => {
+      if (!redis) throw new Error("Redis fora do ar");
+      return redis.get(chave) ?? null;
+    },
+    del: async (chave: string) => {
+      if (!redis) throw new Error("Redis fora do ar");
+      return redis.delete(chave) ? 1 : 0;
+    },
+  }),
+}));
+
+vi.mock("./conversa-marcada", () => ({
+  agendarConversaMarcada: async (dados: JobConversaMarcada, espera?: number) => {
+    reagendados.push({ dados, espera });
+  },
+}));
 
 vi.mock("@/lib/db", () => ({
   db: {
@@ -85,6 +116,7 @@ vi.mock("@/server/integrations/clickup/sistema", () => ({
 vi.mock("@/server/agents/runner", () => ({
   executarAgente: async (recebida: EntradaExecucao) => {
     entrada = recebida;
+    travaDuranteOTurno = redis?.get(TRAVA);
     if (execucao.erro) throw execucao.erro;
     return execucao.resultado;
   },
@@ -201,6 +233,9 @@ beforeEach(() => {
   clickupDoSistema = { erro: "o ClickUp está desligado" };
   entrada = null;
   execucao = { resultado: { runId: "run-1", toolCalls: [{}, {}], iteracoes: 3 } };
+  redis = new Map();
+  reagendados = [];
+  travaDuranteOTurno = undefined;
 });
 
 describe("antes de gastar modelo", () => {
@@ -416,5 +451,86 @@ describe("execução", () => {
 
     await expect(processarConversaMarcada(job())).resolves.toBeUndefined();
     expect(desfechos[0]?.resultado).toBe("falhou");
+  });
+});
+
+// ⚠ Conversa 15246 (16/11/2026): a Kelly marcou o checkbox três vezes em 50 s,
+// as duas primeiras rodaram juntas, e saíram duas tasks no CRM Comercial — a
+// conferência do passo 3 só vê a task que o agente JÁ criou.
+describe("uma marcação por vez em cada conversa", () => {
+  it("roda com a trava da conversa e a solta no fim", async () => {
+    await processarConversaMarcada(job());
+
+    expect(travaDuranteOTurno).toBe("entrega-1");
+    expect(redis!.has(TRAVA)).toBe(false);
+  });
+
+  it("com outra marcação desta conversa rodando: desmarca, espera e NÃO chama o agente", async () => {
+    redis!.set(TRAVA, "entrega-anterior");
+
+    await processarConversaMarcada(job());
+
+    expect(atributosGravados).toEqual([{ conversa: 12345, atributos: { passar_para_crm: null } }]);
+    expect(entrada).toBeNull();
+    expect(notas).toEqual([]);
+    expect(reagendados).toEqual([
+      { dados: { ...job().data, esperas: 1, jaDesmarcado: true }, espera: 45_000 },
+    ]);
+    // A trava é da outra marcação: continua lá.
+    expect(redis!.get(TRAVA)).toBe("entrega-anterior");
+  });
+
+  it("a que esperou não desmarca de novo, e, livre a conversa, confere e roda", async () => {
+    await processarConversaMarcada({
+      data: { ...job().data, esperas: 1, jaDesmarcado: true },
+    } as Job<JobConversaMarcada>);
+
+    expect(atributosGravados).toEqual([]);
+    expect(entrada).not.toBeNull();
+  });
+
+  it("⚠ depois da espera, a task que a primeira criou barra a segunda", async () => {
+    chamadasDeCriar = [
+      {
+        output: { criada: true, tarefaId: "t1", url: "https://app.clickup.com/t/t1" },
+        createdAt: new Date(MARCADO_EM * 1000),
+      },
+    ];
+
+    await processarConversaMarcada({
+      data: { ...job().data, esperas: 1, jaDesmarcado: true },
+    } as Job<JobConversaMarcada>);
+
+    expect(entrada).toBeNull();
+    expect(desfechos[0]?.resultado).toBe("ignorado");
+    expect(redis!.has(TRAVA)).toBe(false);
+  });
+
+  it("solta a trava também quando o turno falha", async () => {
+    execucao = { erro: new Error("OpenRouter fora do ar") };
+
+    await expect(processarConversaMarcada(job())).rejects.toThrow("OpenRouter");
+    expect(redis!.has(TRAVA)).toBe(false);
+  });
+
+  it("Redis fora do ar: segue como antes, sem trava", async () => {
+    redis = null;
+
+    await processarConversaMarcada(job());
+
+    expect(entrada).not.toBeNull();
+    expect(reagendados).toEqual([]);
+  });
+
+  it("esperou demais: segue sem trava, em vez de esperar para sempre", async () => {
+    redis!.set(TRAVA, "entrega-anterior");
+
+    await processarConversaMarcada({
+      data: { ...job().data, esperas: 30, jaDesmarcado: true },
+    } as Job<JobConversaMarcada>);
+
+    expect(reagendados).toEqual([]);
+    expect(entrada).not.toBeNull();
+    expect(redis!.get(TRAVA)).toBe("entrega-anterior");
   });
 });

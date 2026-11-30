@@ -1186,6 +1186,16 @@ sem este gatilho ligado, marcar o checkbox não faz nada.
 - **Uma marcação, uma execução por agente e checkbox**: `externalId`
   `<agente>:<conversa>:<checkbox>:<instante>`, e a unique barra a reentrega.
   Desmarcar e marcar de novo é outra mudança, e roda de novo.
+- ⚠ **Mas só uma por vez em cada conversa e agente** (30/11/2026). A trava do
+  passo 3 só enxerga a task que o agente JÁ criou, e a fila roda dois jobs ao
+  mesmo tempo: na conversa 15246 a Kelly marcou três vezes em 50 s (o sistema
+  desmarca na hora, e parece que não salvou), as duas primeiras rodaram juntas e
+  saíram duas tasks no CRM Comercial — a sobra foi arquivada. Hoje o worker pega
+  `checkbox:rodando:<agente>:<conversa>` no Redis (`SET NX`, 20 min) depois de
+  desmarcar; ocupada, a marcação volta à fila em 45 s, sem desmarcar de novo
+  (escrever os atributos faria o Chatwoot rodar as automações outra vez), e ao
+  rodar encontra a task da primeira. Redis fora do ar, ou mais de 30 esperas,
+  segue sem trava, como antes. Um caso em 60 dias.
 - ⚠ **A chave não é o rótulo.** O Chatwoot mostra "Passar para CRM" e grava
   `passar_para_crm`; a tela recusa o que não tem formato de chave, senão o
   gatilho ficaria ligado sem nunca disparar.

@@ -16,6 +16,13 @@ export type JobConversaMarcada = {
   marcadoEm: number;
   contatoNome: string | null;
   telefone: string | null;
+  /**
+   * Quantas vezes esta marcação esperou outra da mesma conversa terminar
+   * (`conversa-marcada-worker.ts`). Ausente na primeira vez.
+   */
+  esperas?: number;
+  /** O checkbox já foi desmarcado na primeira vez: a espera não escreve de novo. */
+  jaDesmarcado?: boolean;
 };
 
 /**
@@ -48,10 +55,16 @@ export function getFilaConversaMarcada(): Queue<JobConversaMarcada> {
   return fila;
 }
 
-/** `jobId` pela entrega: a mesma marcação reentregue vira, no máximo, um job. */
-export async function agendarConversaMarcada(dados: JobConversaMarcada) {
+/**
+ * `jobId` pela entrega: a mesma marcação reentregue vira, no máximo, um job.
+ *
+ * A marcação que espera outra terminar volta com o número da espera no id:
+ * `add` com o id do job que está rodando seria ignorado em silêncio.
+ */
+export async function agendarConversaMarcada(dados: JobConversaMarcada, esperaMs = ESPERA_MS) {
+  const sufixo = dados.esperas ? `-espera-${dados.esperas}` : "";
   return getFilaConversaMarcada().add("executar", dados, {
-    jobId: `marcada-${dados.webhookEventId}`,
-    delay: ESPERA_MS,
+    jobId: `marcada-${dados.webhookEventId}${sufixo}`,
+    delay: esperaMs,
   });
 }

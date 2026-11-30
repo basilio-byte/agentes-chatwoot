@@ -26,7 +26,26 @@ import {
   notaSemDono,
   tasksRegistradas,
 } from "@/server/conversa-marcada/mensagem";
-import type { JobConversaMarcada } from "./conversa-marcada";
+import { getRedis } from "./conexao";
+import { agendarConversaMarcada, type JobConversaMarcada } from "./conversa-marcada";
+
+/**
+ * Uma marcação por vez em cada conversa e agente.
+ *
+ * ⚠ A trava de task em dobro (passo 3) lê as tasks que o agente JÁ criou, e
+ * a fila roda dois jobs ao mesmo tempo. Na conversa 15246 (16/11/2026) a
+ * Kelly marcou o checkbox três vezes em 50 s — o sistema desmarca na hora, e
+ * parece que não salvou —, as duas primeiras rodaram juntas e saíram duas
+ * tasks no CRM Comercial. A que chega com outra rodando espera ela terminar
+ * e só então confere: aí a task da primeira já está lá.
+ */
+const TRAVA_TTL_S = 20 * 60;
+const ESPERA_SE_OCUPADA_MS = 45_000;
+/** 30 × 45 s passa do TTL: a trava de um turno que caiu no meio já expirou. */
+const ESPERAS_MAXIMAS = 30;
+const PRAZO_DO_REDIS_MS = 1_500;
+const chaveDaTrava = (dados: JobConversaMarcada) =>
+  `checkbox:rodando:${dados.agentId}:${dados.chatwootConversationId}`;
 
 /**
  * Executa um gatilho de checkbox: alguém da equipe marcou um campo numa conversa
@@ -49,10 +68,7 @@ export async function processarConversaMarcada(job: Job<JobConversaMarcada>) {
     atributo: dados.atributo,
   });
 
-  const gatilho = await db.gatilhoDeConversa.findUnique({
-    where: { id: dados.gatilhoId },
-    include: { agent: { select: { name: true, active: true, archivedAt: true } } },
-  });
+  const gatilho = await lerGatilho(dados.gatilhoId);
 
   // Reconferência: desligado, ou o checkbox saiu da configuração, entre a
   // marcação e a execução. Aí nem o checkbox é tocado — quem desligou pode
@@ -84,16 +100,54 @@ export async function processarConversaMarcada(job: Job<JobConversaMarcada>) {
 
   // 1. Desmarca na hora. Falhar aqui não impede o registro: o pior caso é o
   // checkbox continuar marcado, e isso fica escrito no detalhe da entrega.
-  try {
-    await leitura.cliente.definirAtributosDaConversa(dados.chatwootConversationId, {
-      [dados.atributo]: null,
-    });
-  } catch (erro) {
-    const mensagem = erro instanceof Error ? erro.message : String(erro);
-    log.warn({ erro: mensagem }, "não consegui desmarcar o checkbox");
-    avisos.push(`checkbox não desmarcado: ${mensagem}`);
+  // A marcação que esperou outra terminar já desmarcou: escrever os atributos
+  // de novo faria o Chatwoot rodar outra vez as automações da conversa.
+  if (!dados.jaDesmarcado) {
+    try {
+      await leitura.cliente.definirAtributosDaConversa(dados.chatwootConversationId, {
+        [dados.atributo]: null,
+      });
+    } catch (erro) {
+      const mensagem = erro instanceof Error ? erro.message : String(erro);
+      log.warn({ erro: mensagem }, "não consegui desmarcar o checkbox");
+      avisos.push(`checkbox não desmarcado: ${mensagem}`);
+    }
   }
 
+  // Outra marcação desta conversa rodando: espera ela terminar.
+  const trava = await pegarTrava(dados);
+  if (trava === "ocupada" && (dados.esperas ?? 0) < ESPERAS_MAXIMAS) {
+    await agendarConversaMarcada(
+      { ...dados, esperas: (dados.esperas ?? 0) + 1, jaDesmarcado: true },
+      ESPERA_SE_OCUPADA_MS,
+    );
+    await anotarEspera(dados.webhookEventId);
+    log.info({ esperas: (dados.esperas ?? 0) + 1 }, "checkbox: outra marcação desta conversa rodando, esperando");
+    return;
+  }
+
+  try {
+    await registrarOuExecutar(dados, gatilho, leitura, avisos, log);
+  } finally {
+    if (trava === "nossa") await soltarTrava(dados);
+  }
+}
+
+async function lerGatilho(id: string) {
+  return db.gatilhoDeConversa.findUnique({
+    where: { id },
+    include: { agent: { select: { name: true, active: true, archivedAt: true } } },
+  });
+}
+
+/** Passos 2 a 4, já com a conversa só para esta marcação. */
+async function registrarOuExecutar(
+  dados: JobConversaMarcada,
+  gatilho: NonNullable<Awaited<ReturnType<typeof lerGatilho>>>,
+  leitura: NonNullable<Awaited<ReturnType<typeof clienteDeLeitura>>>,
+  avisos: string[],
+  log: Pick<typeof logger, "error" | "warn" | "info">,
+) {
   let estado: Awaited<ReturnType<ChatwootClient["obterConversa"]>>;
   try {
     estado = await leitura.cliente.obterConversa(dados.chatwootConversationId);
@@ -262,6 +316,56 @@ export async function processarConversaMarcada(job: Job<JobConversaMarcada>) {
 
     log.error({ erro: mensagem }, "gatilho de checkbox falhou antes de qualquer tool — tentando de novo");
     throw erro;
+  }
+}
+
+/**
+ * `SET NX` com prazo, como a trava do agendamento. Redis que falha ou não
+ * responde segue sem trava ("sem"): é o comportamento de antes, e a conferência
+ * das tasks já criadas continua valendo. Recusar por soluço do Redis seria
+ * marcação que não registra nada.
+ */
+async function pegarTrava(dados: JobConversaMarcada): Promise<"nossa" | "ocupada" | "sem"> {
+  try {
+    const gravou = await comPrazo(
+      getRedis().set(chaveDaTrava(dados), dados.webhookEventId, "EX", TRAVA_TTL_S, "NX"),
+    );
+    return gravou === "OK" ? "nossa" : "ocupada";
+  } catch {
+    return "sem";
+  }
+}
+
+/** Só apaga a trava que é desta marcação: a de outra, depois de um TTL vencido, fica. */
+async function soltarTrava(dados: JobConversaMarcada) {
+  try {
+    const redis = getRedis();
+    if ((await comPrazo(redis.get(chaveDaTrava(dados)))) === dados.webhookEventId) {
+      await comPrazo(redis.del(chaveDaTrava(dados)));
+    }
+  } catch {
+    // O TTL resolve.
+  }
+}
+
+/** A conexão do BullMQ espera para sempre quando o Redis cai: aqui, não. */
+function comPrazo<T>(promessa: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const prazo = new Promise<never>((_, rejeitar) => {
+    timer = setTimeout(() => rejeitar(new Error("Redis sem resposta")), PRAZO_DO_REDIS_MS);
+  });
+  return Promise.race([promessa, prazo]).finally(() => clearTimeout(timer));
+}
+
+/** A entrega continua "agendado"; o detalhe diz por que ainda não rodou. */
+async function anotarEspera(webhookEventId: string) {
+  try {
+    await db.webhookEvent.update({
+      where: { id: webhookEventId },
+      data: { detalhe: "esperando a marcação anterior desta conversa terminar" },
+    });
+  } catch {
+    // Só rastro.
   }
 }
 
