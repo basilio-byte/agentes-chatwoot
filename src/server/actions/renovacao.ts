@@ -3,11 +3,18 @@
 import { revalidatePath } from "next/cache";
 
 import { IntegrationProvider, UserRole } from "@/generated/prisma/enums";
+import { cifrar } from "@/lib/crypto";
 import { db } from "@/lib/db";
 import { exigirPapel } from "@/server/auth-guard";
 import { hashDoToken } from "@/server/boas-vindas/regras";
 import { gerarToken } from "@/server/gatilho/token";
-import { lerConfigRenovacao, type ModoDasDatas, type ModoDeParte } from "@/server/renovacao/config";
+import { enviarAoGoogleChat, recusaDoWebhook } from "@/server/integrations/google-chat/client";
+import {
+  lerConfigRenovacao,
+  lerWebhookDoChat,
+  type ModoDasDatas,
+  type ModoDeParte,
+} from "@/server/renovacao/config";
 import { dadosDoFormulario } from "@/server/renovacao/whatsapp";
 
 export type EstadoRenovacao = { ok?: string; erro?: string };
@@ -109,6 +116,22 @@ export async function salvarConfigRenovacao(
   );
   if ("erro" in textos) return { erro: textos.erro };
 
+  // O aviso no Google Chat do financeiro. Ausente do formulário, fica como estava.
+  const chatEnviado = formData.get("avisoNoChat");
+  const avisoNoChat =
+    typeof chatEnviado === "string" && MODOS.includes(chatEnviado as ModoDeParte)
+      ? (chatEnviado as ModoDeParte)
+      : lida.avisoNoChat;
+  const chatMencionarTodos =
+    formData.get("avisoNoChat") === null
+      ? lida.chatMencionarTodos
+      : formData.get("chatMencionarTodos") === "on";
+  if (geral && avisoNoChat === "ligado" && !lida.chatWebhookDica) {
+    return {
+      erro: "Para ligar o aviso no Google Chat, o Proprietário precisa cadastrar antes o endereço do webhook do espaço (logo abaixo). Em Sombra ele funciona sem endereço.",
+    };
+  }
+
   // `tokenHash` e qualquer outra chave gravada ficam: o formulário não as conhece.
   const config = {
     ...gravada,
@@ -118,6 +141,8 @@ export async function salvarConfigRenovacao(
     avisarPorWhatsapp,
     whatsappAtribuirA: textos.atribuirA,
     whatsappTexto: textos.texto,
+    avisoNoChat,
+    chatMencionarTodos,
   };
 
   await db.integration.upsert({
@@ -147,6 +172,8 @@ export async function salvarConfigRenovacao(
         avisarPorWhatsapp,
         whatsappAtribuirA: textos.atribuirA,
         whatsappTextoPersonalizado: textos.texto !== null,
+        avisoNoChat,
+        chatMencionarTodos,
       },
     },
   });
@@ -158,6 +185,7 @@ export async function salvarConfigRenovacao(
     fecharNoPagamento && "fechar o ciclo no pagamento",
     avancarDatas !== "desligado" && `datas (${avancarDatas})`,
     avisarPorWhatsapp !== "desligado" && `WhatsApp ao cliente ONE (${avisarPorWhatsapp})`,
+    avisoNoChat !== "desligado" && `aviso no Google Chat (${avisoNoChat})`,
   ].filter(Boolean);
 
   if (!geral) {
@@ -169,3 +197,109 @@ export async function salvarConfigRenovacao(
       : "Salvo, mas nenhuma parte está ligada — o interruptor geral sozinho não faz nada.",
   };
 }
+
+/**
+ * Cadastra (ou tira) o endereço do webhook do Google Chat do financeiro.
+ *
+ * ⚠ **O endereço é a credencial do espaço** (`key` e `token` na query): quem o
+ * tem escreve lá. Por isso só o Proprietário mexe, ele é guardado CIFRADO, a tela
+ * mostra só o final, e a auditoria registra a troca sem o endereço — a mesma
+ * regra de toda credencial do painel.
+ */
+export async function salvarWebhookDoChat(
+  _estado: EstadoRenovacao,
+  formData: FormData,
+): Promise<EstadoRenovacao> {
+  const sessao = await exigirPapel(UserRole.OWNER);
+
+  const atual = await db.integration.findUnique({
+    where: { provider: IntegrationProvider.RENOVACAO },
+    select: { config: true, enabled: true },
+  });
+  const gravada = (atual?.config && typeof atual.config === "object" ? atual.config : {}) as Record<
+    string,
+    unknown
+  >;
+  const lida = lerConfigRenovacao(gravada, atual?.enabled ?? false);
+
+  const remover = formData.get("remover") === "on";
+  const bruto = formData.get("webhook");
+  const endereco = typeof bruto === "string" ? bruto.trim() : "";
+
+  let config: Record<string, unknown>;
+  let dica: string | null;
+  if (remover) {
+    if (lida.avisoNoChat === "ligado") {
+      return { erro: "Desligue o aviso no Google Chat (acima) antes de tirar o endereço." };
+    }
+    config = { ...gravada };
+    delete config.chatWebhook;
+    dica = null;
+  } else {
+    if (!endereco) return { erro: "Cole o endereço do webhook do espaço." };
+    const recusa = recusaDoWebhook(endereco);
+    if (recusa) return { erro: recusa };
+    const segredo = cifrar(endereco);
+    config = { ...gravada, chatWebhook: segredo };
+    dica = segredo.hint;
+  }
+
+  await db.integration.upsert({
+    where: { provider: IntegrationProvider.RENOVACAO },
+    update: { config: config as object },
+    create: {
+      provider: IntegrationProvider.RENOVACAO,
+      label: "Renovação de contratos",
+      config: config as object,
+      enabled: false,
+    },
+  });
+
+  await db.auditLog.create({
+    data: {
+      userId: sessao.user.id,
+      action: "integration.renovacao.chat_webhook",
+      entity: "Integration",
+      entityId: IntegrationProvider.RENOVACAO,
+      // Nunca o endereço: só se trocou ou tirou, e o final para conferência.
+      diff: { acao: remover ? "removido" : "trocado", dica },
+    },
+  });
+
+  revalidatePath("/integracoes");
+  return {
+    ok: remover
+      ? "Endereço removido."
+      : `Endereço salvo (${dica}). Use "Enviar teste" para conferir se a mensagem chega ao espaço.`,
+  };
+}
+
+let ultimoTeste = 0;
+
+/**
+ * Manda uma mensagem de teste ao espaço — é o que prova o endereço de ponta a
+ * ponta. No máximo uma por minuto.
+ */
+export async function testarAvisoNoChat(): Promise<EstadoRenovacao> {
+  await exigirPapel(UserRole.ADMIN);
+
+  if (Date.now() - ultimoTeste < 60_000) {
+    return { erro: "Um teste por minuto. Espere um pouco e tente de novo." };
+  }
+  const endereco = await lerWebhookDoChat();
+  if (!endereco) return { erro: "Nenhum endereço cadastrado ainda." };
+
+  ultimoTeste = Date.now();
+  const envio = await enviarAoGoogleChat(
+    endereco,
+    "✅ Teste do aviso de renovação do painel dos agentes da Seahub. Se esta mensagem chegou, o endereço está certo.",
+  );
+  if (envio.ok) return { ok: "Mensagem de teste enviada. Confira no espaço do Google Chat." };
+  return {
+    erro:
+      envio.tipo === "incerto"
+        ? `Não deu para confirmar: ${envio.detalhe}. Confira no espaço se a mensagem chegou.`
+        : `O Google Chat não aceitou: ${envio.detalhe}.`,
+  };
+}
+

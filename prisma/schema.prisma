@@ -1733,3 +1733,38 @@ model RetratoDeRenovacao {
   @@unique([leva, contratoId])
   @@index([leva])
 }
+
+/// A conferência da `DATA DE REAJUSTE` (ClickUp) contra a fidelidade do contrato
+/// (Conexa), na BASE INTEIRA de clientes ativos — a aba "Conferência de datas" de
+/// `/renovacoes` e a planilha que ela baixa. Pedido da Duda em 30/11/2026.
+///
+/// É uma FOTO: a rodada do retrato (uma vez por dia) apaga e grava tudo de novo,
+/// na mesma transação. Não guarda histórico de propósito — o que se quer saber é
+/// se as datas batem HOJE. Ver `renovacao/conferencia.ts`.
+model ConferenciaDeData {
+  id             String   @id @default(cuid())
+  /// `bate` · `diferente` · `tarefa_sem_data` · `sem_fidelidade` · `sem_tarefa`
+  /// · `nao_casou` · `tarefa_sem_contrato`.
+  situacao       String
+  /// Nulos na linha de tarefa sem contrato.
+  contratoId     Int?
+  clienteId      Int?
+  plano          String?
+  /// `fidelityDate` do contrato, AAAA-MM-DD.
+  fidelidade     String?
+  valorCentavos  Int?
+  /// Nulos no contrato sem tarefa.
+  tarefaId       String?
+  tarefaNome     String?
+  tarefaUrl      String?
+  tarefaStatus   String?
+  /// `DATA DE REAJUSTE` da tarefa, AAAA-MM-DD (dia de São Paulo).
+  dataDeReajuste String?
+  /// Data de reajuste menos fidelidade, em dias: negativo = a tarefa está antes.
+  diferencaDias  Int?
+  /// Por que não deu para comparar, quando não deu.
+  motivo         String?
+  lidoEm         DateTime
+
+  @@index([situacao])
+}

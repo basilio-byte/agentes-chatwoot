@@ -2489,8 +2489,9 @@ Chatwoot`, desligado). Regras puras em `renovacao/whatsapp.ts`, a rodada em
   `incerto`, a tarefa ganha o aviso e **nada é reenviado**. Repetir às cegas é o
   defeito de origem do fluxo do n8n.
 - **Depois do envio**: a conversa vai para quem cuida (`whatsappAtribuirA`, padrão
-  "Lucas Xavier" desde 17/11/2026, quando o Felipe — o destino do fluxo do n8n —
-  se desligou; com ausência vale o substituto) — mas só se ninguém
+  "Laercio Melo" desde 30/11/2026, a pedido da Duda — antes o Lucas Xavier, que
+  substituiu em 17/11 o Felipe, destino do fluxo do n8n; o nome é o do Chatwoot,
+  sem acento; com ausência vale o substituto) — mas só se ninguém
   estiver com ela, e a resolvida que a caixa 31 devolve é reaberta ANTES de
   atribuir (mesma lição do aviso de cobrança). Nota interna e comentário na tarefa
   dizem o que ficou; falha de acabamento nunca reenvia.
@@ -2600,6 +2601,59 @@ comparação: o n8n e a sombra receberam a mesma entrega da automação 8.
   automação 8, `avancarDatas` = `ligado` (SQL + `AuditLog` no nome dele), e
   `sYtrdHFcVPwCo8nF` despublicado (conferido no banco do n8n: `active = f`). ⚠ O token
   do Conexa que está em texto nesse fluxo continua lá até alguém rotacioná-lo.
+
+#### Abas, conferência de datas e aviso no Google Chat (30/11/2026)
+
+Pedidos da Duda e do usuário no mesmo dia. A conversa do WhatsApp ONE passou a ir
+para o Laércio (ver acima, configuração trocada por SQL + `AuditLog` no nome do
+usuário).
+
+- **`/renovacoes` virou abas** (`<Abas>`): leva do mês, fidelidade vencida, tarefas
+  sem contrato na leva e **conferência de datas**. As três listas empilhadas
+  obrigavam a descer a página inteira. Filtro e números da leva ficam acima das abas.
+- **Conferência de datas** (`renovacao/conferencia.ts`, puro e testado; a rodada em
+  `conferir-datas.ts`; a foto em `ConferenciaDeData`): a `DATA DE REAJUSTE` de cada
+  tarefa da Base de clientes contra a fidelidade do contrato dela no Conexa, na
+  **base inteira** de clientes ativos. Aba própria em `/renovacoes`, planilha em
+  `/api/renovacoes/conferencia-de-datas` (CSV para o Excel em português) e
+  `ver_conferencia_de_datas` no MCP — a MESMA leitura (`lerConferenciaDeDatas`).
+  - ⚠ **Roda DENTRO do retrato, uma vez por dia, com os contratos que ele acabou de
+    ler**: ler o Conexa de novo custaria ~28 páginas no limite que os agentes usam.
+    Leitura incompleta (Conexa ou ClickUp) **não troca a foto** — faltando contrato,
+    toda tarefa viraria "sem contrato" —, e o motivo fica em `conferencia:<dia>`.
+  - **Cliente ativo = status da Base que não é de tipo encerrado** (`done`/`closed`:
+    negativado, inativo, black list, done), lido da configuração da LISTA e não
+    escrito no código: os nomes têm emoji e o filtro da API é literal. Medido em
+    30/11: 3.012 tarefas, ~1.340 ativas, 1.389 contratos ativos.
+  - **A tarefa é ligada ao contrato pelo MESMO casamento da propagação**
+    (`casamento.ts`): número do cliente no nome e, dentro dele, valor e data. Data
+    longe com valor igual CASA — é o caso que a conferência existe para mostrar (a
+    data de 2027 da edição em lote de 24/11, a deriva de um dia do n8n). Sem valor nem
+    data perto, a linha diz por quê; um contrato e uma tarefa que não casaram mostram
+    a tarefa ao lado.
+  - Tarefa da ONE Empreendimentos (`deOutraConta`) fica de fora. Diferença de 1 dia a
+    menos é quase sempre herança do n8n, e a aba a separa da diferença maior.
+  - Só LÊ: não corrige data nenhuma. Corrigir em lote é decisão à parte.
+- **Aviso no Google Chat do financeiro** (`renovacao/chat.ts`, puro; a rodada em
+  `avisar-no-chat.ts`, no vigia, de 30 em 30 min em horário comercial, depois da 2b;
+  o cliente em `integrations/google-chat/client.ts`): um RESUMO por rodada (escolha do
+  usuário, contra uma mensagem por cliente) com quem entrou em `renovação` e em
+  `notificação renovação`, este com o lembrete de aplicar o reajuste no Conexa, e o
+  link de cada tarefa.
+  - ⚠ **O gatilho é o ESTADO** ("Total time in Status"), como no WhatsApp ONE: uma vez
+    por ENTRADA (`gchat:<etapa>:<tarefa>:<instante>`), só entradas dos últimos 4 dias.
+    Sombra grava `gchat-sombra:…` e não bloqueia o ligado. Resumo do dia em
+    `avisos-chat:<dia>` (prefixo diferente das reservas).
+  - ⚠ **O endereço do webhook É a credencial do espaço** (`key` e `token` na query):
+    cifrado em `config.chatWebhook`, só o Proprietário cadastra (`salvarWebhookDoChat`),
+    a tela e o MCP mostram só o final, a auditoria não o guarda, e o cliente só aceita
+    `https://chat.googleapis.com/v1/spaces/…/messages`. "Enviar teste" (Administrador,
+    um por minuto) prova o caminho.
+  - **Recusa libera; incerto segura**: 4xx e 429 desfazem as reservas e a rodada
+    seguinte tenta; rede, prazo e 5xx viram `incerto` e não se repetem.
+  - `<users/all>` no começo é opcional ("Mencionar todos"). Mencionar só o Pedro e o
+    Laércio exigiria o id de usuário do Google de cada um, que não temos.
+  - **Nasce DESLIGADO**, e ligar exige o endereço cadastrado.
 
 ### Acompanhamento de contratos: a exceção que fala por cima do vendedor
 

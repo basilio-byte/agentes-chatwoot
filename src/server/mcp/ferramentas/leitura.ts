@@ -33,6 +33,13 @@ import { ultimasRodadas } from "@/server/renovacao/retrato";
 import { CHAVE_DA_RODADA, ultimasPropagacoes } from "@/server/renovacao/propagar";
 import { configDaRenovacao } from "@/server/renovacao/config";
 import { ultimasRodadasDa } from "@/server/renovacao/rodadas";
+import { CHAVE_DO_RESUMO as CHAVE_DO_AVISO_NO_CHAT } from "@/server/renovacao/avisar-no-chat";
+import {
+  ORDEM_DAS_SITUACOES,
+  ROTULO_DA_SITUACAO,
+  type SituacaoDaConferencia,
+} from "@/server/renovacao/conferencia";
+import { lerConferenciaDeDatas } from "@/server/renovacao/conferir-datas";
 import { ultimasRodadasDoAcompanhamento } from "@/server/acompanhamento/conferir";
 import { lerConfigFollowup } from "@/server/followup-reserva/config";
 import { candidatosAoFollowup } from "@/server/followup-reserva/conferir";
@@ -1147,7 +1154,7 @@ const verLevaDeRenovacao = ferramenta({
   name: "ver_leva_de_renovacao",
   title: "Ver a leva de renovação do mês",
   description:
-    "Os contratos cuja FIDELIDADE no Conexa vence no mês pedido — a leva que a equipe renova —, com valor anterior, valor de agora, diferença por mês, último reajuste (índice e percentual) e o status da tarefa no ClickUp. Traz também os que já venceram e continuam ativos, e as tarefas que estão num status de renovação sem contrato correspondente. Os contratos vêm da leitura diária gravada no banco, não do Conexa ao vivo: `lidoEm` diz de quando é o retrato. É a mesma leitura da tela /renovacoes. `rodadas` é o desfecho da leitura do Conexa e `propagacoes`, o da escrita no ClickUp depois do lote de reajuste (com o que foi olhado e não escrito, e por quê). `automacao` diz o que da renovação automática está ligado (mover para notificação, fechar no pagamento, avançar datas, WhatsApp ao cliente ONE) e `notificacoes`, `avancosDeStatus`, `pagamentos`, `datas` e `whatsappAoClienteOne` trazem o desfecho de cada parte.",
+    "Os contratos cuja FIDELIDADE no Conexa vence no mês pedido — a leva que a equipe renova —, com valor anterior, valor de agora, diferença por mês, último reajuste (índice e percentual) e o status da tarefa no ClickUp. Traz também os que já venceram e continuam ativos, e as tarefas que estão num status de renovação sem contrato correspondente. Os contratos vêm da leitura diária gravada no banco, não do Conexa ao vivo: `lidoEm` diz de quando é o retrato. É a mesma leitura da tela /renovacoes. `rodadas` é o desfecho da leitura do Conexa e `propagacoes`, o da escrita no ClickUp depois do lote de reajuste (com o que foi olhado e não escrito, e por quê). `automacao` diz o que da renovação automática está ligado (mover para notificação, fechar no pagamento, avançar datas, WhatsApp ao cliente ONE, aviso no Google Chat do financeiro) e `notificacoes`, `avancosDeStatus`, `pagamentos`, `datas`, `whatsappAoClienteOne` e `avisosNoChat` trazem o desfecho de cada parte. A conferência das datas da base inteira está em ver_conferencia_de_datas.",
   papel: UserRole.VIEWER,
   anotacoes: CONSULTA,
   entrada: z.strictObject({
@@ -1165,7 +1172,7 @@ const verLevaDeRenovacao = ferramenta({
       .describe("Quantas linhas de cada bloco devolver. Padrão 50."),
   }),
   async executar({ mes, limite }) {
-    const [leva, rodadas, propagacoes, automacao, notificacoes, avancos, pagamentos, datas, mensagens] =
+    const [leva, rodadas, propagacoes, automacao, notificacoes, avancos, pagamentos, datas, mensagens, avisosNoChat] =
       await Promise.all([
         lerLeva(mes ?? levaPadrao()),
         ultimasRodadas(3),
@@ -1176,6 +1183,7 @@ const verLevaDeRenovacao = ferramenta({
         ultimasRodadasDa("pagamento"),
         ultimasRodadasDa("datas"),
         ultimasRodadasDa("mensagens"),
+        ultimasRodadasDa(CHAVE_DO_AVISO_NO_CHAT),
       ]);
     const rodadaDe = (r: {
       externalId: string;
@@ -1267,6 +1275,10 @@ const verLevaDeRenovacao = ferramenta({
         avisarPorWhatsapp: automacao.avisarPorWhatsapp,
         whatsappAtribuirA: automacao.whatsappAtribuirA,
         whatsappComTextoProprio: automacao.whatsappTexto !== null,
+        // O resumo no Google Chat do financeiro. O endereço é credencial e não sai.
+        avisoNoChat: automacao.avisoNoChat,
+        avisoNoChatComEndereco: automacao.chatWebhookDica !== null,
+        avisoNoChatMencionaTodos: automacao.chatMencionarTodos,
       },
       notificacoes: notificacoes.map(rodadaDe),
       avancosDeStatus: avancos.map(rodadaDe),
@@ -1276,11 +1288,79 @@ const verLevaDeRenovacao = ferramenta({
       // (planejadas), o que pode ter saído e não se sabe (incertas) e o que ficou
       // de fora com o motivo (pendentes). Telefone nunca aparece.
       whatsappAoClienteOne: mensagens.map(rodadaDe),
+      // O resumo no Google Chat: quem foi avisado (avisadas), quem iria no modo
+      // sombra (planejadas) e a falha do Google, quando houve.
+      avisosNoChat: avisosNoChat.map(rodadaDe),
       contratos: leva.linhas.slice(0, teto).map(linha),
       fidelidadeVencida: leva.atrasados.slice(0, teto).map(linha),
       tarefasSemContratoNaLeva: leva.orfas
         .slice(0, teto)
         .map((t) => ({ tarefa: t.id, nome: t.nome, status: t.status, cliente: t.clienteId })),
+    });
+  },
+});
+
+/**
+ * A conferência das datas da base inteira — a MESMA foto da aba "Conferência de
+ * datas" de `/renovacoes` e da planilha que ela baixa.
+ */
+const SITUACOES_DA_CONFERENCIA = [...ORDEM_DAS_SITUACOES] as [
+  SituacaoDaConferencia,
+  ...SituacaoDaConferencia[],
+];
+
+const verConferenciaDeDatas = ferramenta({
+  name: "ver_conferencia_de_datas",
+  title: "Ver a conferência das datas de renovação",
+  description:
+    "A DATA DE REAJUSTE de cada tarefa da Base de clientes (ClickUp) contra a fidelidade do contrato dela no Conexa, na base inteira de clientes ativos — a mesma foto da aba \"Conferência de datas\" de /renovacoes, refeita uma vez por dia junto com a leitura dos contratos. `porSituacao` conta todas as linhas; `linhas` traz as do filtro, das que pedem ação primeiro. `diferencaDias` é data de reajuste menos fidelidade (negativo: a tarefa está antes). Diferença de 1 dia a menos é, na maioria, herança do fluxo antigo do n8n. `ultimaRodada` diz se a conferência de hoje trocou a foto e, se não, por quê.",
+  papel: UserRole.VIEWER,
+  anotacoes: CONSULTA,
+  entrada: z.strictObject({
+    situacao: z
+      .enum(["problemas", "todas", ...SITUACOES_DA_CONFERENCIA])
+      .optional()
+      .describe(
+        "Padrão `problemas` (tudo menos `bate`). Situações: bate, diferente, tarefa_sem_data, sem_fidelidade, sem_tarefa, nao_casou, tarefa_sem_contrato.",
+      ),
+    limite: z.number().int().min(1).max(500).optional().describe("Padrão 100."),
+  }),
+  async executar({ situacao, limite }) {
+    const foto = await lerConferenciaDeDatas();
+    const filtro = situacao ?? "problemas";
+    const linhas = foto.linhas.filter((l) =>
+      filtro === "todas" ? true : filtro === "problemas" ? l.situacao !== "bate" : l.situacao === filtro,
+    );
+    return responder({
+      lidoEm: foto.lidoEm ? quando(foto.lidoEm) : null,
+      aviso: foto.lidoEm
+        ? undefined
+        : "A conferência ainda não rodou: ela roda uma vez por dia, junto com a leitura dos contratos do Conexa.",
+      ultimaRodada: foto.ultimaRodada
+        ? {
+            resultado: foto.ultimaRodada.resultado,
+            detalhe: foto.ultimaRodada.detalhe,
+            em: foto.ultimaRodada.em ? quando(foto.ultimaRodada.em) : null,
+          }
+        : null,
+      porSituacao: Object.fromEntries(
+        ORDEM_DAS_SITUACOES.map((s) => [s, { rotulo: ROTULO_DA_SITUACAO[s], total: foto.porSituacao[s] }]),
+      ),
+      filtro,
+      totalNoFiltro: linhas.length,
+      linhas: linhas.slice(0, limite ?? 100).map((l) => ({
+        situacao: l.situacao,
+        cliente: l.clienteId,
+        contrato: l.contratoId,
+        plano: l.plano,
+        fidelidade: l.fidelidade,
+        tarefa: l.tarefaId,
+        nomeDaTarefa: l.tarefaNome,
+        statusNoClickUp: l.tarefaStatus,
+        dataDeReajuste: l.dataDeReajuste,
+        diferencaDias: l.diferencaDias,
+        motivo: l.motivo ?? undefined,
+      })),
     });
   },
 });
@@ -1736,6 +1816,7 @@ export const FERRAMENTAS_DE_LEITURA: FerramentaMcp[] = [
   resumoDeConsumo,
   listarLacunasDosAgentes,
   verLevaDeRenovacao,
+  verConferenciaDeDatas,
   verAcompanhamentoDeContratos,
   verReconferenciaDeContratos,
   verPesquisasDeSatisfacao,

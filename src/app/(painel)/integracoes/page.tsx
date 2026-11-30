@@ -79,7 +79,7 @@ import { lerConfigAniversario } from "@/server/aniversario/regras";
 import { formatarTelefone } from "@/server/alerta-de-saldo/regras";
 import { lerConfigCobranca, PROVIDER_DA_COBRANCA } from "@/server/cobranca/regras";
 import { PROVIDER_ACOMPANHAMENTO } from "@/server/acompanhamento/regras";
-import { EnderecoDasDatas, RenovacaoConfigForm } from "@/components/renovacao-config";
+import { EnderecoDasDatas, RenovacaoConfigForm, WebhookDoChat } from "@/components/renovacao-config";
 import { lerConfigRenovacao } from "@/server/renovacao/config";
 import { PROVIDER_RENOVACAO } from "@/server/renovacao/regras";
 import { TEXTO_PADRAO_ONE } from "@/server/renovacao/whatsapp";
@@ -2053,7 +2053,8 @@ export default async function IntegracoesPage({
                     (configRenovacao.moverParaNotificacao ||
                       configRenovacao.fecharNoPagamento ||
                       configRenovacao.avancarDatas === "ligado" ||
-                      configRenovacao.avisarPorWhatsapp === "ligado") ? (
+                      configRenovacao.avisarPorWhatsapp === "ligado" ||
+                      configRenovacao.avisoNoChat === "ligado") ? (
                       <Badge tone="success">ligada</Badge>
                     ) : (
                       <Badge>desligada</Badge>
@@ -2098,7 +2099,16 @@ export default async function IntegracoesPage({
                     whatsappTexto={configRenovacao.whatsappTexto}
                     textoPadrao={TEXTO_PADRAO_ONE}
                     temEndereco={!!configRenovacao.tokenHash}
+                    avisoNoChat={configRenovacao.avisoNoChat}
+                    chatMencionarTodos={configRenovacao.chatMencionarTodos}
+                    temWebhookDoChat={!!configRenovacao.chatWebhookDica}
                     somenteLeitura={!editavel}
+                  />
+
+                  <WebhookDoChat
+                    dica={configRenovacao.chatWebhookDica}
+                    podeEditar={sessao.user.role === UserRole.OWNER}
+                    podeTestar={editavel}
                   />
 
                   <EnderecoDasDatas

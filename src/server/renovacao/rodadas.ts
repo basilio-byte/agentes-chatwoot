@@ -12,13 +12,21 @@ import { lerResumoAnterior, serializarResumo, somarAoDia } from "./resumo-do-dia
  *
  * Chaves: `notificacao` (2b), `avanco` (status que ficou para trás),
  * `pagamento` (fase 4), `datas` (fase 3), `mensagens` (o WhatsApp ao cliente
- * ONE) e `propagacao`/`rodada` (já existiam).
+ * ONE), `avisos-chat` (o resumo no Google Chat do financeiro) e
+ * `propagacao`/`rodada` (já existiam).
  *
  * ⚠ As reservas do WhatsApp usam OUTRO prefixo (`whatsapp:`): `mensagens:<dia>`
  * é só o resumo, e uma reserva com o mesmo prefixo apareceria na lista dos
  * resumos (a mesma colisão que `pagamento:` já teve).
  */
-export const CHAVES_DAS_RODADAS = ["notificacao", "avanco", "pagamento", "datas", "mensagens"] as const;
+export const CHAVES_DAS_RODADAS = [
+  "notificacao",
+  "avanco",
+  "pagamento",
+  "datas",
+  "mensagens",
+  "avisos-chat",
+] as const;
 
 /**
  * Grava o resumo do dia de uma parte, SOMANDO ao que as rodadas anteriores do

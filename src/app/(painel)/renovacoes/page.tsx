@@ -1,9 +1,11 @@
 import { AlertTriangle, CalendarClock, ExternalLink } from "lucide-react";
 
 import { formatarData } from "@/lib/utils";
+import { Abas, type Aba } from "@/components/abas";
 import { Filtros, type Campo } from "@/components/filtros";
 import { Badge, Card, EmptyState, PageHeader, Stat } from "@/components/ui";
 import { exigirSessao } from "@/server/auth-guard";
+import { lerConferenciaDeDatas } from "@/server/renovacao/conferir-datas";
 import {
   lerLeva,
   levaPadrao,
@@ -16,6 +18,8 @@ import {
   STATUS_PG_PENDENTE,
   STATUS_RENOVACAO,
 } from "@/server/renovacao/regras";
+
+import { ConferenciaDeDatas } from "./conferencia";
 
 export const dynamic = "force-dynamic";
 
@@ -177,14 +181,14 @@ function Tabela({ linhas, hoje }: { linhas: LinhaDaRenovacao[]; hoje: string }) 
 export default async function RenovacoesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ mes?: string }>;
+  searchParams: Promise<{ mes?: string; aba?: string }>;
 }) {
   await exigirSessao();
   const busca = await searchParams;
 
   const meses = mesesParaEscolher();
   const mes = busca.mes && meses.includes(busca.mes) ? busca.mes : levaPadrao();
-  const leva = await lerLeva(mes);
+  const [leva, conferencia] = await Promise.all([lerLeva(mes), lerConferenciaDeDatas()]);
 
   const hoje = new Date().toISOString().slice(0, 10);
   const reajustados = leva.linhas.filter((l) => l.reajusteEm).length;
@@ -197,6 +201,97 @@ export default async function RenovacoesPage({
   );
   const aindaNaoVenceuOD30 = semTarefa.length - atrasadosNoFluxo.length;
   const somaDif = leva.linhas.reduce((s, l) => s + (l.diferenca ?? 0), 0);
+
+  // ⚠ Três listas longas empilhadas obrigavam a descer a página inteira para
+  // chegar a uma delas (relato do usuário, 30/11/2026). Cada uma virou uma aba,
+  // e a conferência de datas da base inteira entrou como a quarta.
+  const problemasDeData = conferencia.linhas.filter((l) => l.situacao !== "bate").length;
+  const abas: Aba[] = [
+    {
+      id: "leva",
+      rotulo: `Leva de ${rotuloDoMes(mes)}`,
+      contador: leva.linhas.length,
+      conteudo: (
+        <Card className="space-y-4">
+          {leva.linhas.length ? (
+            <Tabela linhas={leva.linhas} hoje={hoje} />
+          ) : (
+            <EmptyState
+              icone={<CalendarClock className="size-5" />}
+              titulo="Nenhum contrato com fidelidade neste mês"
+              descricao="Troque a leva no filtro acima."
+            />
+          )}
+        </Card>
+      ),
+    },
+    {
+      id: "vencidas",
+      rotulo: "Fidelidade vencida",
+      contador: leva.atrasados.length,
+      conteudo: (
+        <Card className="space-y-4">
+          <p className="text-xs text-muted">
+            Contratos ativos cuja fidelidade já passou e que ninguém fechou. Não dependem da
+            leva escolhida.
+          </p>
+          {leva.atrasados.length ? (
+            <Tabela linhas={leva.atrasados} hoje={hoje} />
+          ) : (
+            <EmptyState
+              icone={<CalendarClock className="size-5" />}
+              titulo="Nenhum contrato com a fidelidade vencida"
+              descricao="Todo contrato ativo tem a fidelidade em dia."
+            />
+          )}
+        </Card>
+      ),
+    },
+    {
+      id: "sem-contrato",
+      rotulo: "Tarefas sem contrato na leva",
+      contador: leva.orfas.length,
+      conteudo: (
+        <Card className="space-y-4">
+          <p className="text-xs text-muted">
+            Estão num status de renovação, mas o contrato delas não vence neste mês — ou o
+            cliente já não tem contrato ativo.
+          </p>
+          {leva.orfas.length ? (
+            <ul className="space-y-1 text-sm">
+              {leva.orfas.map((t) => (
+                <li key={t.id}>
+                  <a
+                    className="inline-flex items-center gap-1 hover:underline"
+                    href={t.url}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {t.nome}
+                    <ExternalLink className="size-3 text-muted" />
+                  </a>{" "}
+                  <Badge tone={TOM_DO_STATUS[t.status] ?? "neutral"}>{t.status}</Badge>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <EmptyState
+              icone={<CalendarClock className="size-5" />}
+              titulo="Nenhuma tarefa sobrando"
+              descricao="Toda tarefa no fluxo de renovação tem o contrato dela nesta leva."
+            />
+          )}
+        </Card>
+      ),
+    },
+    {
+      id: "datas",
+      rotulo: "Conferência de datas",
+      contador: problemasDeData,
+      alerta: conferencia.porSituacao.diferente > 0,
+      conteudo: <ConferenciaDeDatas foto={conferencia} />,
+    },
+  ];
 
   const campos: Campo[] = [
     {
@@ -272,62 +367,7 @@ export default async function RenovacoesPage({
         />
       </div>
 
-      <Card className="space-y-4">
-        <h2 className="text-sm font-medium">Leva de {rotuloDoMes(mes)}</h2>
-        {leva.linhas.length ? (
-          <Tabela linhas={leva.linhas} hoje={hoje} />
-        ) : (
-          <EmptyState
-            icone={<CalendarClock className="size-5" />}
-            titulo="Nenhum contrato com fidelidade neste mês"
-            descricao="Troque a leva no filtro acima."
-          />
-        )}
-      </Card>
-
-      {leva.atrasados.length > 0 && (
-        <Card className="space-y-4">
-          <div>
-            <h2 className="text-sm font-medium">
-              Fidelidade vencida · {leva.atrasados.length}
-            </h2>
-            <p className="text-xs text-muted">
-              Contratos ativos cuja fidelidade já passou e que ninguém fechou.
-            </p>
-          </div>
-          <Tabela linhas={leva.atrasados} hoje={hoje} />
-        </Card>
-      )}
-
-      {leva.orfas.length > 0 && (
-        <Card className="space-y-4">
-          <div>
-            <h2 className="text-sm font-medium">
-              Tarefas no fluxo sem contrato na leva · {leva.orfas.length}
-            </h2>
-            <p className="text-xs text-muted">
-              Estão num status de renovação, mas o contrato delas não vence neste mês — ou o
-              cliente já não tem contrato ativo.
-            </p>
-          </div>
-          <ul className="space-y-1 text-sm">
-            {leva.orfas.map((t) => (
-              <li key={t.id}>
-                <a
-                  className="inline-flex items-center gap-1 hover:underline"
-                  href={t.url}
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {t.nome}
-                  <ExternalLink className="size-3 text-muted" />
-                </a>{" "}
-                <Badge tone={TOM_DO_STATUS[t.status] ?? "neutral"}>{t.status}</Badge>
-              </li>
-            ))}
-          </ul>
-        </Card>
-      )}
+      <Abas inicial={busca.aba} itens={abas} />
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { IntegrationProvider } from "@/generated/prisma/enums";
+import { decifrar, type SegredoCifrado } from "@/lib/crypto";
 import { db } from "@/lib/db";
 
 import { hostDoLink } from "./regras";
@@ -43,6 +44,18 @@ export type ConfigDaRenovacao = {
   whatsappAtribuirA: string;
   /** O texto editado na tela. `null` segue o padrão (o do fluxo do n8n). */
   whatsappTexto: string | null;
+  /**
+   * O resumo no Google Chat do financeiro quando tarefas entram em `renovação`
+   * e em `notificação renovação` (`chat.ts`). Pedido da Duda em 30/11/2026.
+   */
+  avisoNoChat: ModoDeParte;
+  /** Põe `<users/all>` no começo do resumo, para notificar todo o espaço. */
+  chatMencionarTodos: boolean;
+  /**
+   * O final do endereço do webhook ("••••abcd"). O endereço é a credencial do
+   * espaço e fica cifrado em `chatWebhook`; a tela só mostra que existe.
+   */
+  chatWebhookDica: string | null;
   /** sha256 do token do endereço das datas. O endereço inteiro aparece UMA vez. */
   tokenHash: string | null;
   /** Quando o endereço foi gerado (ISO), para a tela dizer há quanto tempo. */
@@ -56,6 +69,9 @@ export const CONFIG_PADRAO: ConfigDaRenovacao = {
   avisarPorWhatsapp: "desligado",
   whatsappAtribuirA: ATRIBUIR_A_PADRAO,
   whatsappTexto: null,
+  avisoNoChat: "desligado",
+  chatMencionarTodos: false,
+  chatWebhookDica: null,
   tokenHash: null,
   tokenGeradoEm: null,
 };
@@ -70,11 +86,14 @@ export function lerConfigRenovacao(
   config: unknown,
   geralLigado: boolean,
 ): ConfigDaRenovacao {
-  if (!geralLigado) return { ...CONFIG_PADRAO, ...enderecoDe(config), ...whatsappDe(config) };
+  if (!geralLigado) {
+    return { ...CONFIG_PADRAO, ...enderecoDe(config), ...whatsappDe(config), ...chatDe(config) };
+  }
 
   const c = (config && typeof config === "object" ? config : {}) as Record<string, unknown>;
   const modo = MODOS.find((m) => m === c.avancarDatas) ?? "desligado";
   const modoDoWhatsapp = MODOS.find((m) => m === c.avisarPorWhatsapp) ?? "desligado";
+  const modoDoChat = MODOS.find((m) => m === c.avisoNoChat) ?? "desligado";
 
   return {
     moverParaNotificacao: c.moverParaNotificacao === true,
@@ -83,7 +102,49 @@ export function lerConfigRenovacao(
     avisarPorWhatsapp: modoDoWhatsapp,
     ...whatsappDe(config),
     ...enderecoDe(config),
+    ...chatDe(config),
+    avisoNoChat: modoDoChat,
   };
+}
+
+/** Dado do aviso no Google Chat que vale com o interruptor geral desligado. */
+function chatDe(config: unknown) {
+  const c = (config ?? {}) as { chatMencionarTodos?: unknown; chatWebhook?: unknown };
+  const segredo = webhookGravado(c.chatWebhook);
+  return {
+    avisoNoChat: "desligado" as ModoDeParte,
+    chatMencionarTodos: c.chatMencionarTodos === true,
+    chatWebhookDica: segredo?.hint ?? null,
+  };
+}
+
+type WebhookGravado = SegredoCifrado & { hint: string };
+
+function webhookGravado(valor: unknown): WebhookGravado | null {
+  const v = valor as Partial<WebhookGravado> | null | undefined;
+  return v &&
+    typeof v.ciphertext === "string" &&
+    typeof v.iv === "string" &&
+    typeof v.authTag === "string"
+    ? { ciphertext: v.ciphertext, iv: v.iv, authTag: v.authTag, hint: typeof v.hint === "string" ? v.hint : "••••" }
+    : null;
+}
+
+/**
+ * O endereço do webhook do Google Chat, decifrado. Só quem manda a mensagem
+ * chama isto. Falha (sem endereço, ou cifra que não confere) devolve nulo.
+ */
+export async function lerWebhookDoChat(): Promise<string | null> {
+  try {
+    const linha = await db.integration.findUnique({
+      where: { provider: IntegrationProvider.RENOVACAO },
+      select: { config: true },
+    });
+    const segredo = webhookGravado((linha?.config as { chatWebhook?: unknown } | null)?.chatWebhook);
+    return segredo ? decifrar(segredo) : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

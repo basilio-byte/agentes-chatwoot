@@ -83,7 +83,12 @@ export const TEXTO_PADRAO_ONE = [
   "Agradecemos pela confiança e parceria contínua. Para mais informações ou para dar andamento ao processo de renovação, entre em contato conosco.",
 ].join("\n");
 
-export const ATRIBUIR_A_PADRAO = "Lucas Xavier";
+/**
+ * Quem recebe a conversa do WhatsApp de renovação quando a tela não diz outro.
+ * Laércio desde 30/11/2026, a pedido da Duda (antes: Lucas Xavier, e antes dele
+ * o Felipe). O nome é o do Chatwoot, onde ele é "Laercio Melo", sem acento.
+ */
+export const ATRIBUIR_A_PADRAO = "Laercio Melo";
 
 const LIMITE_DO_TEXTO = { minimo: 40, maximo: 1500 };
 

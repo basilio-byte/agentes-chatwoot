@@ -23,6 +23,7 @@ import { propagarReajustes } from "@/server/renovacao/propagar";
 import { avancarTarefasDoLote } from "@/server/renovacao/avancar";
 import { moverParaNotificacao } from "@/server/renovacao/notificar";
 import { avisarPorWhatsapp } from "@/server/renovacao/avisar";
+import { avisarNoChat } from "@/server/renovacao/avisar-no-chat";
 import { fecharCiclosPagos } from "@/server/renovacao/fechar";
 import { acompanharContratos } from "@/server/acompanhamento/conferir";
 import { conferirValidacaoDeContratos } from "@/server/validacao-de-contratos/conferir";
@@ -372,6 +373,18 @@ export function iniciarVigia(): NodeJS.Timeout {
       }
     } catch (erro) {
       logger.error({ erro }, "renovação: a notificação falhou");
+    }
+
+    // O resumo no Google Chat do financeiro: quem entrou em `renovação` e em
+    // `notificação renovação`. DEPOIS da rodada acima, para as que ela acabou de
+    // mover irem no mesmo ciclo. ⚠ Nasce DESLIGADO; não fala com cliente.
+    try {
+      const rodada = await avisarNoChat();
+      if (rodada.acao === "conferido" && (rodada.avisadas?.length || rodada.falha)) {
+        logger.info(rodada, "renovação: aviso no Google Chat");
+      }
+    } catch (erro) {
+      logger.error({ erro }, "renovação: o aviso no Google Chat falhou");
     }
 
     // Fase 4: o cliente pagou o valor reajustado, a tarefa vai para `ongoing`.

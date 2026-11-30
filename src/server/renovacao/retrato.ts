@@ -4,6 +4,7 @@ import { diaEmSaoPaulo } from "@/lib/tempo";
 import { abrirConexa } from "@/server/integrations/conexa/sistema";
 
 import { lerContratosAtivos } from "./conexa";
+import { conferirDatasDaBase } from "./conferir-datas";
 import { atrasados, daLeva, type ContratoDaLeva } from "./regras";
 
 /**
@@ -191,6 +192,10 @@ export async function tirarRetratoDaLeva(
       contratosAtivosLidos: leitura.contratos.length,
     };
     await registrarRodada(agora, leitura.completa ? "conferido" : "incompleto", rodada);
+
+    // A conferência das datas da base inteira usa os contratos que acabaram de
+    // ser lidos — ler o Conexa de novo custaria outras ~28 páginas. Nunca lança.
+    await conferirDatasDaBase(leitura, agora);
     return rodada;
   } catch (erro) {
     logger.error({ erro }, "retrato da renovação falhou");

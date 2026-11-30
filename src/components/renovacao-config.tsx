@@ -6,6 +6,8 @@ import { startTransition, useActionState, useState, useTransition } from "react"
 import {
   gerarEnderecoDasDatas,
   salvarConfigRenovacao,
+  salvarWebhookDoChat,
+  testarAvisoNoChat,
   type EstadoRenovacao,
 } from "@/server/actions/renovacao";
 import { Aviso, Button, Field, Input, Textarea } from "@/components/ui";
@@ -29,6 +31,9 @@ export function RenovacaoConfigForm({
   whatsappTexto,
   textoPadrao,
   temEndereco,
+  avisoNoChat,
+  chatMencionarTodos,
+  temWebhookDoChat,
   somenteLeitura,
 }: {
   geral: boolean;
@@ -44,6 +49,11 @@ export function RenovacaoConfigForm({
   textoPadrao: string;
   /** O endereço das datas já foi gerado? Sem ele o modo não tem o que ligar. */
   temEndereco: boolean;
+  /** O resumo no Google Chat do financeiro: desligado, sombra ou ligado. */
+  avisoNoChat: ModoDeParte;
+  chatMencionarTodos: boolean;
+  /** O endereço do webhook do espaço já foi cadastrado? Sem ele, só Sombra. */
+  temWebhookDoChat: boolean;
   somenteLeitura: boolean;
 }) {
   const [estado, salvar, salvando] = useActionState<EstadoRenovacao, FormData>(
@@ -58,6 +68,8 @@ export function RenovacaoConfigForm({
   const [whats, setWhats] = useState<ModoDeParte>(avisarPorWhatsapp);
   const [atribuirA, setAtribuirA] = useState(whatsappAtribuirA);
   const [texto, setTexto] = useState(whatsappTexto ?? textoPadrao);
+  const [chat, setChat] = useState<ModoDeParte>(avisoNoChat);
+  const [mencionar, setMencionar] = useState(chatMencionarTodos);
 
   const enviar = (evento: React.FormEvent<HTMLFormElement>) => {
     evento.preventDefault();
@@ -203,6 +215,50 @@ export function RenovacaoConfigForm({
             />
           </Field>
         </div>
+
+        <div className="space-y-2">
+          <label className="block space-y-1 text-sm">
+            <span>
+              <strong>Aviso no Google Chat do financeiro</strong>
+            </span>
+            <select
+              name="avisoNoChat"
+              value={chat}
+              onChange={(e) => setChat(e.target.value as ModoDeParte)}
+              disabled={somenteLeitura}
+              className="block rounded border border-line bg-surface px-2 py-1 text-sm"
+            >
+              <option value="desligado">Desligado</option>
+              <option value="sombra">Sombra — registra o que mandaria e não manda</option>
+              <option value="ligado" disabled={!temWebhookDoChat}>
+                Ligado — manda o resumo ao espaço{temWebhookDoChat ? "" : " (cadastre o endereço abaixo)"}
+              </option>
+            </select>
+            <span className="block text-muted">
+              Um resumo a cada 30 minutos, em horário comercial e só quando há novidade:
+              quem entrou em “renovação” e quem entrou em “notificação renovação” (com o
+              lembrete de aplicar o reajuste no Conexa), com o link de cada tarefa. Cada
+              entrada vai uma vez só; vale para quem entrou nos últimos 4 dias.
+            </span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              name="chatMencionarTodos"
+              checked={mencionar}
+              onChange={(e) => setMencionar(e.target.checked)}
+              disabled={somenteLeitura}
+              className="mt-0.5 size-4 accent-accent"
+            />
+            <span>
+              Mencionar todos do espaço (@todos)
+              <span className="block text-muted">
+                Garante a notificação no celular de quem está no espaço, mesmo com o
+                espaço silenciado.
+              </span>
+            </span>
+          </label>
+        </div>
       </div>
 
       {ligandoMover ? (
@@ -333,3 +389,112 @@ export function EnderecoDasDatas({
     </div>
   );
 }
+
+/**
+ * O endereço do webhook do espaço do Google Chat. É a credencial do espaço: só o
+ * Proprietário cadastra, e depois de salvo só o final aparece.
+ */
+export function WebhookDoChat({
+  dica,
+  podeEditar,
+  podeTestar,
+}: {
+  /** O final do endereço gravado ("••••abcd"), ou nulo. */
+  dica: string | null;
+  podeEditar: boolean;
+  podeTestar: boolean;
+}) {
+  const [estado, salvar, salvando] = useActionState<EstadoRenovacao, FormData>(
+    salvarWebhookDoChat,
+    {},
+  );
+  const [teste, setTeste] = useState<EstadoRenovacao>({});
+  const [testando, iniciarTeste] = useTransition();
+  const [endereco, setEndereco] = useState("");
+  const [remover, setRemover] = useState(false);
+
+  const enviar = (evento: React.FormEvent<HTMLFormElement>) => {
+    evento.preventDefault();
+    const dados = new FormData(evento.currentTarget);
+    startTransition(() => salvar(dados));
+  };
+
+  return (
+    <div className="space-y-3 rounded-lg border border-line p-4">
+      <div className="space-y-1">
+        <span className="text-sm font-medium">Endereço do webhook do Google Chat</span>
+        <p className="text-xs text-muted">
+          {dica ? (
+            <>
+              Cadastrado (termina em <span className="font-mono">{dica}</span>).
+            </>
+          ) : (
+            "Nenhum endereço cadastrado."
+          )}{" "}
+          Quem administra o espaço do financeiro gera em: espaço → Apps e integrações →
+          Webhooks → Adicionar webhook. O endereço começa com
+          https://chat.googleapis.com/.
+        </p>
+      </div>
+
+      {podeEditar ? (
+        <form onSubmit={enviar} className="space-y-2">
+          <div className="flex flex-wrap gap-2">
+            <Input
+              name="webhook"
+              type="password"
+              autoComplete="off"
+              placeholder={dica ? "Cole outro endereço para trocar" : "https://chat.googleapis.com/v1/spaces/…"}
+              value={endereco}
+              onChange={(e) => setEndereco(e.target.value)}
+              className="min-w-0 flex-1 font-mono text-xs"
+            />
+            <Button
+              type="submit"
+              variant="secondary"
+              disabled={salvando || (!endereco.trim() && !remover)}
+            >
+              {salvando ? "Salvando…" : "Salvar endereço"}
+            </Button>
+          </div>
+          {dica ? (
+            <label className="flex items-center gap-2 text-xs text-muted">
+              <input
+                type="checkbox"
+                name="remover"
+                checked={remover}
+                onChange={(e) => setRemover(e.target.checked)}
+                className="size-3.5 accent-accent"
+              />
+              Tirar o endereço cadastrado (marque e clique em salvar)
+            </label>
+          ) : null}
+        </form>
+      ) : (
+        <p className="text-xs text-muted">Só o papel Proprietário cadastra o endereço.</p>
+      )}
+
+      {podeTestar && dica ? (
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={testando}
+          onClick={() =>
+            iniciarTeste(async () => {
+              setTeste(await testarAvisoNoChat());
+            })
+          }
+        >
+          {testando ? "Enviando…" : "Enviar teste"}
+        </Button>
+      ) : null}
+
+      {estado.erro ? <Aviso tone="danger">{estado.erro}</Aviso> : null}
+      {estado.ok ? <Aviso tone="success">{estado.ok}</Aviso> : null}
+      {teste.erro ? <Aviso tone="danger">{teste.erro}</Aviso> : null}
+      {teste.ok ? <Aviso tone="success">{teste.ok}</Aviso> : null}
+    </div>
+  );
+}
+

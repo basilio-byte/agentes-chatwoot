@@ -63,9 +63,9 @@ describe("lerConfigRenovacao", () => {
     expect(c.whatsappTexto?.startsWith("Olá {responsavel}")).toBe(true);
   });
 
-  it("sem nada gravado, quem recebe é o Lucas Xavier e o texto segue o padrão", () => {
+  it("sem nada gravado, quem recebe é o Laércio e o texto segue o padrão", () => {
     const c = lerConfigRenovacao({}, true);
-    expect(c.whatsappAtribuirA).toBe("Lucas Xavier");
+    expect(c.whatsappAtribuirA).toBe("Laercio Melo");
     expect(c.whatsappTexto).toBeNull();
   });
 
@@ -73,12 +73,33 @@ describe("lerConfigRenovacao", () => {
     expect(lerConfigRenovacao({ whatsappTexto: "Olá {nome}, tudo bem? ".padEnd(60, "x") }, true).whatsappTexto).toBeNull();
     expect(lerConfigRenovacao({ whatsappTexto: "curto" }, true).whatsappTexto).toBeNull();
     expect(lerConfigRenovacao({ whatsappTexto: 42 }, true).whatsappTexto).toBeNull();
-    expect(lerConfigRenovacao({ whatsappAtribuirA: "x".repeat(81) }, true).whatsappAtribuirA).toBe("Lucas Xavier");
+    expect(lerConfigRenovacao({ whatsappAtribuirA: "x".repeat(81) }, true).whatsappAtribuirA).toBe("Laercio Melo");
   });
 
   it("o token do endereço das datas sobrevive ao interruptor desligado", () => {
     // Desligar não pode apagar o endereço já cadastrado no ClickUp.
     expect(lerConfigRenovacao({ tokenHash: "abc" }, false).tokenHash).toBe("abc");
     expect(lerConfigRenovacao({ tokenHash: "" }, true).tokenHash).toBeNull();
+  });
+
+  it("o aviso no Google Chat segue o interruptor geral, como as outras partes", () => {
+    expect(lerConfigRenovacao({ avisoNoChat: "ligado" }, true).avisoNoChat).toBe("ligado");
+    expect(lerConfigRenovacao({ avisoNoChat: "sombra" }, true).avisoNoChat).toBe("sombra");
+    expect(lerConfigRenovacao({ avisoNoChat: "ligado" }, false).avisoNoChat).toBe("desligado");
+    expect(lerConfigRenovacao({ avisoNoChat: "sim" }, true).avisoNoChat).toBe("desligado");
+  });
+
+  it("⚠ do endereço do webhook só sai a dica, e ela sobrevive ao interruptor desligado", () => {
+    const gravado = { chatWebhook: { ciphertext: "x", iv: "y", authTag: "z", hint: "••••abcd" } };
+    const ligado = lerConfigRenovacao(gravado, true);
+    expect(ligado.chatWebhookDica).toBe("••••abcd");
+    expect(JSON.stringify(ligado)).not.toContain("ciphertext");
+    expect(lerConfigRenovacao(gravado, false).chatWebhookDica).toBe("••••abcd");
+    expect(lerConfigRenovacao({ chatWebhook: "texto solto" }, true).chatWebhookDica).toBeNull();
+  });
+
+  it("mencionar todos só com true de verdade", () => {
+    expect(lerConfigRenovacao({ chatMencionarTodos: true }, true).chatMencionarTodos).toBe(true);
+    expect(lerConfigRenovacao({ chatMencionarTodos: "true" }, true).chatMencionarTodos).toBe(false);
   });
 });
