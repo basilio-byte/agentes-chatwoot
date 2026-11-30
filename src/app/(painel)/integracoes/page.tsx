@@ -88,6 +88,10 @@ import { configMateriaisSchema } from "@/server/integrations/materiais";
 import { GoogleConfigForm } from "@/components/google-config";
 import { NpsConfigForm } from "@/components/nps-config";
 import { FollowupConfigForm } from "@/components/followup-config";
+import { ExtrasConfigForm } from "@/components/extras-config";
+import { lerConfigExtras } from "@/server/extras/config";
+import { ROTULO_DO_TURNO, type Turno } from "@/server/extras/regras";
+import { lerPedidosDeExtra } from "@/server/extras/consulta";
 import { lerConfigFollowup } from "@/server/followup-reserva/config";
 import { candidatosAoFollowup } from "@/server/followup-reserva/conferir";
 import { PROVIDER_FOLLOWUP } from "@/server/followup-reserva/regras";
@@ -118,6 +122,7 @@ import {
   Building2,
   CalendarCheck,
   Cake,
+  ClipboardCheck,
   Ear,
   FileSignature,
   FileText,
@@ -502,6 +507,12 @@ export default async function IntegracoesPage({
       ? candidatosAoFollowup(new Date(), configFollowup).catch(() => [])
       : Promise.resolve([]),
   ]);
+
+  // Pré-verificação dos extras: a config e o que a rodada concluiu. Só banco.
+  const extras = registros.find((i) => i.provider === IntegrationProvider.EXTRAS);
+  const configExtras = lerConfigExtras(extras?.config);
+  const leituraDosExtras = await lerPedidosDeExtra({ limite: 40 });
+  const ultimaRodadaDosExtras = leituraDosExtras.rodadas[0] ?? null;
 
   // O agente que concluiu cada pesquisa automática, para a coluna "Origem".
   // Só os da lista: são 15 pesquisas, e a maioria nasce do botão (sem agente).
@@ -1545,6 +1556,146 @@ export default async function IntegracoesPage({
                             </td>
                             <td className="min-w-64 text-xs leading-relaxed text-muted">
                               {e.detalhe ?? "—"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </Tabela>
+                  )}
+                </Card>
+              </div>
+            ),
+          },
+          {
+            id: "extras",
+            rotulo: "Extras",
+            icone: <ClipboardCheck size={14} aria-hidden />,
+            conteudo: (
+              <div className="space-y-6">
+                <Card className="space-y-3">
+                  <div className="flex items-center gap-2">
+                    <h2 className="font-medium">Pré-verificação dos extras</h2>
+                    {extras?.enabled ? (
+                      <Badge tone={configExtras.modo === "ligado" ? "success" : "warning"}>
+                        {configExtras.modo === "ligado" ? "ligada" : "ligada em sombra"}
+                      </Badge>
+                    ) : (
+                      <Badge>desligada</Badge>
+                    )}
+                  </div>
+
+                  <p className="text-sm text-muted">
+                    O pedido de extra que o formulário cria em 💳 Atividades
+                    financeiro é conferido contra o Conexa: a reserva do cliente
+                    naquele dia e turno, o valor pela tabela da taxa (R$ 65 noite e
+                    sábado, R$ 85 domingo e feriado), a taxa lançada ao cliente e o
+                    mesmo pedido feito duas vezes. <strong>Sem modelo.</strong>
+                  </p>
+
+                  <ul className="list-disc space-y-1 pl-5 text-sm leading-relaxed text-muted">
+                    <li>
+                      Passou em tudo: a tarefa ganha a etiqueta “{configExtras.etiqueta}”
+                      e um comentário com as provas. O analista troca para
+                      “verificado”, como já faz.
+                    </li>
+                    <li>
+                      Não passou: só o comentário, dizendo o que conferir.
+                    </li>
+                    <li>
+                      <strong>Taxa não lançada ao cliente não segura o pedido</strong>:
+                      vira aviso para investigar.
+                    </li>
+                    <li>
+                      Obra, comissão, DL, benefício e evento interno (cliente 190)
+                      ficam de fora.
+                    </li>
+                    <li>
+                      Só mexe em tarefa “solicitado” que ainda não foi marcada como
+                      “verificado”. Em sombra, não mexe em nada.
+                    </li>
+                  </ul>
+
+                  <ExtrasConfigForm
+                    valores={{
+                      modo: configExtras.modo,
+                      listaId: configExtras.listaId,
+                      etiqueta: configExtras.etiqueta,
+                      prestadores: configExtras.prestadores.join("\n"),
+                      feriadosLocais: configExtras.feriadosLocais.join("\n"),
+                      produtosDeTaxa: configExtras.produtosDeTaxa.join(", "),
+                      diasParaTras: String(configExtras.diasParaTras),
+                    }}
+                    habilitada={extras?.enabled ?? false}
+                    somenteLeitura={!editavel}
+                  />
+                </Card>
+
+                <Card className="space-y-3">
+                  <h2 className="text-sm font-semibold">O que a conferência concluiu</h2>
+                  <p className="text-sm text-muted">
+                    {leituraDosExtras.porSituacao.pre_verificado} pré-verificados ·{" "}
+                    {leituraDosExtras.porSituacao.conferir} para conferir ·{" "}
+                    {leituraDosExtras.porSituacao.fora} fora do escopo.
+                    {ultimaRodadaDosExtras?.ultimaEm
+                      ? ` Última rodada: ${formatarData(ultimaRodadaDosExtras.ultimaEm)} (${ultimaRodadaDosExtras.resultado ?? "?"}).`
+                      : " Nenhuma rodada ainda."}
+                  </p>
+                  {ultimaRodadaDosExtras?.resultado === "falhou" &&
+                  typeof ultimaRodadaDosExtras.resumo?.erro === "string" ? (
+                    <Aviso tone="danger">A última rodada falhou: {ultimaRodadaDosExtras.resumo.erro}</Aviso>
+                  ) : null}
+                  {leituraDosExtras.pedidos.length === 0 ? (
+                    <p className="text-sm text-muted">Nenhum pedido conferido ainda.</p>
+                  ) : (
+                    <Tabela
+                      cabecalho={
+                        <>
+                          <th>Dia</th>
+                          <th>Quem fez</th>
+                          <th>Cliente</th>
+                          <th>Valor</th>
+                          <th>Situação</th>
+                          <th>Detalhe</th>
+                        </>
+                      }
+                    >
+                      {leituraDosExtras.pedidos.map((p) => {
+                        return (
+                          <tr key={p.tarefaId}>
+                            <td className="whitespace-nowrap">
+                              {p.tarefaUrl ? (
+                                <a
+                                  href={p.tarefaUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-accent hover:underline"
+                                >
+                                  {p.data ? p.data.split("-").reverse().join("/") : "sem data"}
+                                </a>
+                              ) : p.data ? (
+                                p.data.split("-").reverse().join("/")
+                              ) : (
+                                "sem data"
+                              )}
+                              {p.turno ? (
+                                <span className="text-muted"> · {ROTULO_DO_TURNO[p.turno as Turno] ?? p.turno}</span>
+                              ) : null}
+                            </td>
+                            <td>{p.prestador ?? "—"}</td>
+                            <td className="tabular-nums">{p.clienteId ?? "—"}</td>
+                            <td className="whitespace-nowrap tabular-nums">
+                              {p.valor !== null
+                                ? p.valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })
+                                : "—"}
+                            </td>
+                            <td>
+                              <Badge tone={p.situacao === "pre_verificado" ? "success" : "warning"}>
+                                {p.situacao === "pre_verificado" ? "pré-verificado" : "conferir"}
+                              </Badge>
+                            </td>
+                            <td className="min-w-64 text-xs leading-relaxed text-muted">
+                              {[...p.problemas, ...p.avisos.map((a) => `⚠ ${a}`)].join(" · ") || "confere"}
+                              {p.noClickUp ? <span className="block">ClickUp: {p.noClickUp}</span> : null}
                             </td>
                           </tr>
                         );

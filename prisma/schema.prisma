@@ -681,6 +681,12 @@ enum IntegrationProvider {
   /// Nasce desligado, e o primeiro degrau ao ligar é o modo sombra. Pedido do
   /// Régis em 17/11/2026 (conversa 11708).
   FOLLOWUP_RESERVA
+  /// Pré-verificação dos pedidos de extra (o formulário do ClickUp que cria a
+  /// tarefa em 💳 Atividades financeiro): confere reserva, valor, taxa e
+  /// repetição no Conexa, e põe a etiqueta "pré verificado" no que passou.
+  /// Função do sistema, sem modelo, FORA do registry. Nasce desligada, e o
+  /// primeiro degrau ao ligar é o modo sombra. Pedido do Pedro Olinto (30/11/2026).
+  EXTRAS
 }
 
 enum IntegrationStatus {
@@ -1767,4 +1773,44 @@ model ConferenciaDeData {
   lidoEm         DateTime
 
   @@index([situacao])
+}
+
+/// Um pedido de extra lido da lista do financeiro no ClickUp, e o que a
+/// pré-verificação concluiu (`src/server/extras/`). Uma linha por tarefa.
+/// Sem nome de cliente nem texto do pedido: a tela é lida pela equipe inteira.
+model PedidoDeExtra {
+  id             String    @id @default(cuid())
+  tarefaId       String    @unique
+  tarefaUrl      String?
+  tarefaCriadaEm DateTime
+  /// O status da tarefa no ClickUp na última leitura.
+  status         String?
+  prestador      String?
+  /// O dia do extra, `AAAA-MM-DD`.
+  data           String?
+  /// manha | tarde | noite
+  turno          String?
+  clienteId      Int?
+  valorCentavos  Int?
+  centroDeCusto  String?
+  /// pre_verificado | conferir | fora
+  situacao       String
+  motivoFora     String?
+  problemas      Json      @default("[]")
+  avisos         Json      @default("[]")
+  provas         Json      @default("[]")
+  /// Hash do que foi lido da tarefa: sem mudança, não se relê o Conexa à toa.
+  assinatura     String
+  conferidoEm    DateTime
+  /// O que já foi escrito no ClickUp (modo ligado), para não comentar duas vezes.
+  aplicadoChave  String?
+  aplicadoEm     DateTime?
+  /// O que a rodada fez na tarefa, ou por que não fez.
+  aplicacao      String?
+  criadoEm       DateTime  @default(now())
+  atualizadoEm   DateTime  @updatedAt
+
+  @@index([situacao, tarefaCriadaEm])
+  @@index([clienteId, data])
+  @@index([data])
 }

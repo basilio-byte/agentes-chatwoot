@@ -45,6 +45,8 @@ import { lerConfigFollowup } from "@/server/followup-reserva/config";
 import { candidatosAoFollowup } from "@/server/followup-reserva/conferir";
 import { PROVIDER_FOLLOWUP } from "@/server/followup-reserva/regras";
 import { lerConfigNps } from "@/server/nps/config";
+import { lerConfigExtras } from "@/server/extras/config";
+import { lerPedidosDeExtra } from "@/server/extras/consulta";
 import { lerConfigDaLimpeza, PROVIDER_LIMPEZA } from "@/server/limpeza-do-contato/regras";
 import { lerConfigDoLead, PROVIDER_LEAD } from "@/server/lead-no-crm/regras";
 import {
@@ -1801,6 +1803,55 @@ const verPrazosDoCliente = ferramenta({
   },
 });
 
+/**
+ * A pré-verificação dos pedidos de extra do financeiro. A MESMA leitura da aba
+ * Extras de Integrações (`lerPedidosDeExtra`), só banco.
+ */
+const verPedidosDeExtra = ferramenta({
+  name: "ver_pedidos_de_extra",
+  title: "Ver a pré-verificação dos extras",
+  description:
+    "A pré-verificação dos pedidos de extra (freela) da lista 💳 Atividades financeiro do ClickUp: se está ligada e em que modo (sombra só registra; ligado põe a etiqueta e comenta na tarefa), quantos pedidos passaram, quantos ficaram para conferir e quantos estão fora do escopo (obra, comissão, DL, evento interno), as últimas rodadas e, por pedido, dia, turno, quem fez, cliente do Conexa, valor, o que não bateu (reserva, tabela da taxa, repetição) e os avisos (taxa não lançada ao cliente).",
+  papel: UserRole.VIEWER,
+  anotacoes: CONSULTA,
+  entrada: z.strictObject({
+    situacao: z
+      .enum(["todas", "pre_verificado", "conferir", "fora"])
+      .optional()
+      .describe('Quais pedidos devolver. Padrão "todas" (sem os de fora do escopo).'),
+    limite: z.number().int().min(1).max(100).optional().describe("Quantos pedidos devolver. Padrão 30."),
+  }),
+  async executar({ situacao, limite }) {
+    const integracao = await db.integration.findUnique({
+      where: { provider: IntegrationProvider.EXTRAS },
+      select: { enabled: true, config: true },
+    });
+    const config = lerConfigExtras(integracao?.config);
+    const leitura = await lerPedidosDeExtra({ situacao: situacao ?? "todas", limite: limite ?? 30 });
+
+    return responder({
+      ligado: integracao?.enabled ?? false,
+      modo: config.modo,
+      aviso: !integracao?.enabled
+        ? "DESLIGADA: nenhum pedido é conferido."
+        : config.modo === "sombra"
+          ? "Modo SOMBRA: a rodada confere e registra o que faria, sem mexer nas tarefas."
+          : undefined,
+      etiqueta: config.etiqueta,
+      prestadoresCadastrados: config.prestadores.length,
+      feriadosLocais: config.feriadosLocais,
+      porSituacao: leitura.porSituacao,
+      rodadas: leitura.rodadas.map((r) => ({ ...r, ultimaEm: r.ultimaEm ? quando(r.ultimaEm) : null })),
+      pedidos: leitura.pedidos.map((p) => ({
+        ...p,
+        pedidoEm: quando(p.pedidoEm),
+        conferidoEm: quando(p.conferidoEm),
+        aplicadoEm: p.aplicadoEm ? quando(p.aplicadoEm) : null,
+      })),
+    });
+  },
+});
+
 export const FERRAMENTAS_DE_LEITURA: FerramentaMcp[] = [
   listarAgentes,
   verAgente,
@@ -1824,4 +1875,5 @@ export const FERRAMENTAS_DE_LEITURA: FerramentaMcp[] = [
   verLimpezaDeContatos,
   verRegistroDeLeads,
   verPrazosDoCliente,
+  verPedidosDeExtra,
 ];

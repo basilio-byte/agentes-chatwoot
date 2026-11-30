@@ -2174,6 +2174,66 @@ leitura no MCP em `ver_followups_de_reserva`.
   sem reabrir). Na 29, que é a das reservas, a primeira rodada ligada é quem
   prova. A sombra prova a leitura.
 
+### Pré-verificação dos extras: o financeiro confere menos à mão
+
+Integração `EXTRAS`, fora do registry como o NPS e o follow-up: sem modelo, sem
+ferramenta. Pedido do Pedro Olinto (task "AUTOMAÇÃO - SOLICITAÇÃO DE EXTRAS",
+estudo e respostas de 30/11/2026). "Extra" é o pagamento a quem fica no prédio
+acompanhando a reserva de um cliente fora do expediente; o formulário do ClickUp
+cria a tarefa em **💳 Atividades financeiro** (lista 211131380), e o analista
+conferia tudo à mão. Regras puras e testadas em `extras/regras.ts` e
+`feriados.ts`; a rodada em `extras/conferir.ts`, no vigia, de 15 em 15 min das 7h
+às 20h; a tela na aba "Extras" de Integrações; a leitura no MCP em
+`ver_pedidos_de_extra` (a MESMA consulta, `extras/consulta.ts`).
+
+- ⭐ **O valor do extra é o preço da TAXA que o cliente paga no Conexa**: "Taxa
+  Reserva noite e Sábado" R$ 65 (produtos 2805 e 3100, uma por empresa) e "Taxa
+  de reserva Domingo" R$ 85 (2804 e 3101), lançadas com data de referência igual
+  ao dia do evento. É isso que torna a conferência possível sem gente:
+  `GET /sales` com `dateFrom`/`dateTo` filtra pela data de referência (conferido
+  em 30/11/2026), e `GET /room/bookings` dá a reserva do cliente no dia.
+- **O que confere** (`conferirPedido`): a reserva ATIVA do cliente no dia e no
+  turno; o valor pela tabela do dia (1 ou 2 turnos de R$ 65 no sábado e à noite,
+  de R$ 85 no domingo e no feriado); extra de manhã ou tarde em dia útil (é
+  horário da equipe); o mesmo prestador pedindo o mesmo dia e turno duas vezes;
+  e quem fez estar na lista de prestadores (vazia, ninguém é recusado).
+- **As respostas do Pedro**, uma a uma: (1) a etiqueta `pré verificado` vai SÓ
+  no pedido que passou em tudo; (2) **taxa não lançada ao cliente NÃO bloqueia**
+  — vira aviso "para investigar", que não muda a situação; (3) todo feriado paga
+  como domingo; (4) a lista de quem pode fazer extra vem dele, na tela; (5) obra,
+  comissão e DL ficam de fora (`foraDoEscopo`: sem ID CLIENTE, despesa, texto de
+  comissão/premiação/DL/benefício, ou o cliente 190, "Time Seahub", que é evento
+  interno sem taxa de cliente).
+- ⚠ **"Data da Tarefa" é TEXTO livre e chega torta** ("25/11/2027", "07/11/26").
+  Vale a primeira data — do campo, do título ou da observação — que caia de 45
+  dias antes a 7 depois do pedido. ⚠ **Nenhuma é consertada**: ano errado não
+  vira o certo por palpite, e o pedido vai para conferência dizendo o que estava
+  escrito.
+- **Feriados**: os nacionais são do código (com a Sexta-feira Santa pela
+  Páscoa); os de Natal e do RN ficam na tela (`dd/mm`, `dd/mm/aaaa`, "carnaval",
+  "corpus christi"). ⚠ Os padrões (06/01, 03/10, 21/11) foram montados por nós:
+  quem confirma é o financeiro.
+- ⚠ **Leitura do Conexa que falha não vira conclusão**: o pedido fica sem linha e
+  volta na rodada seguinte. Senão uma queda do Conexa mandaria tudo para
+  conferência. O Conexa limita a 60 idas por minuto e os agentes dividem o
+  limite: no máximo 12 pares cliente + dia por rodada, com pausa entre as idas.
+- **Sem mudança na tarefa, não relê o Conexa** (`assinaturaDaTarefa`). O que está
+  em conferência, ou com aviso, e tem até 14 dias, é reconferido a cada 3 h — a
+  taxa pode ser lançada depois do pedido.
+- **Nasce DESLIGADA e, ligada, em SOMBRA**: confere e grava em `PedidoDeExtra`
+  sem escrever no ClickUp. É a "uma semana em teste" do estudo, e a primeira
+  rodada levanta os últimos 60 dias. `ligado` põe a etiqueta e comenta (provas,
+  problemas e avisos) **uma vez por conclusão** (`aplicadoChave`), só em tarefa
+  "solicitado" e **nunca depois de o analista pôr "verificado"**; conclusão que
+  muda tira a etiqueta e comenta de novo.
+  ⚠ **A etiqueta precisa existir no espaço do ClickUp antes de ligar** — a API só
+  aplica etiqueta que já existe.
+- **O desfecho do dia SOMA as rodadas** (`WebhookEvent`, provider `EXTRAS`,
+  `rodada:<dia>`), com o módulo puro da renovação (`resumo-do-dia.ts`): falha de
+  ClickUp ou de Conexa aparece na tela e no MCP, não só no log.
+- **Sem dado de cliente**: o pedido guarda o NÚMERO do cliente no Conexa, o nome
+  de quem fez o extra (é da equipe) e o link da tarefa.
+
 ### Renovação de contratos: a leva do mês e o retrato do valor
 
 Pedido do Diego (task 17twvjx0tky, OKR de novembro/2026). Fase 1 no ar desde

@@ -369,6 +369,9 @@ export class ConexaClient {
 
   listarVendas(filtros: {
     customerId?: number;
+    /** `AAAA-MM-DD`: a data de REFERÊNCIA da venda (conferido em 30/11/2026). */
+    dateFrom?: string;
+    dateTo?: string;
     status?: string;
     /** W3C (`2026-09-22T10:00:00-03:00`): quando a venda foi LANÇADA, não a referência. */
     createdAtFrom?: string;

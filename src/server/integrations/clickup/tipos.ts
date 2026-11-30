@@ -68,6 +68,8 @@ export type ClickUpTarefa = {
   space?: { id: string; name?: string };
   parent?: string | null;
   archived?: boolean | null;
+  /** Quem criou a tarefa. No envio anônimo de formulário, `id: -1`. */
+  creator?: { id?: number | null; username?: string | null } | null;
   /** O valor de cada campo personalizado — vem na listagem e no detalhe. */
   /**
    * ⚠ Em campo de LISTA, `value` é o **id da opção** (ou o índice), nunca o

@@ -60,6 +60,8 @@ export type OpcoesBusca = {
    * por isso que a busca por telefone testa as variações de formato.
    */
   camposPersonalizados?: { field_id: string; operator: "="; value: string }[];
+  /** Só as tarefas criadas depois deste instante (ms). */
+  criadasDepoisDe?: number;
 };
 
 /**
@@ -189,6 +191,7 @@ export class ClickUpClient {
     opcoes.statuses?.forEach((s) => q.append("statuses[]", s));
     opcoes.assignees?.forEach((a) => q.append("assignees[]", String(a)));
     opcoes.tags?.forEach((t) => q.append("tags[]", t));
+    if (opcoes.criadasDepoisDe) q.set("date_created_gt", String(opcoes.criadasDepoisDe));
 
     return this.requisitar<{ tasks: ClickUpTarefa[] }>(
       `/list/${listId}/task?${q}`,

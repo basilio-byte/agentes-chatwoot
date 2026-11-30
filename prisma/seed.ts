@@ -40,6 +40,7 @@ const CATALOGO: Record<IntegrationProvider, string> = {
   [IntegrationProvider.ACOMPANHAMENTO]: "Acompanhamento de contratos",
   [IntegrationProvider.RENOVACAO]: "Renovação de contratos",
   [IntegrationProvider.FOLLOWUP_RESERVA]: "Follow-up de reserva",
+  [IntegrationProvider.EXTRAS]: "Pré-verificação de extras",
 };
 
 async function main() {

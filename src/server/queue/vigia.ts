@@ -16,6 +16,7 @@ import { conferirNotasFiscais } from "@/server/notas-fiscais/conferir";
 import { emitirNotasFiscais } from "@/server/notas-fiscais/emissao/emitir";
 import { conferirAutoVendas } from "@/server/auto-venda/conferir";
 import { conferirFollowupsDeReserva } from "@/server/followup-reserva/conferir";
+import { conferirPedidosDeExtra } from "@/server/extras/conferir";
 import { limparContatosResolvidos } from "@/server/limpeza-do-contato/conferir";
 import { conferirLeadsNoCrm } from "@/server/lead-no-crm/conferir";
 import { tirarRetratoDaLeva } from "@/server/renovacao/retrato";
@@ -308,6 +309,15 @@ export function iniciarVigia(): NodeJS.Timeout {
       await conferirFollowupsDeReserva();
     } catch (erro) {
       logger.error({ erro }, "follow-up de reserva: a conferência falhou ao iniciar");
+    }
+
+    // Pré-verificação dos pedidos de extra do financeiro: de 15 em 15 min, das
+    // 7h às 20h. Só INICIA a rodada (ela espaça as idas ao Conexa); desligada
+    // (o padrão), é uma consulta ao banco. Em sombra não escreve no ClickUp.
+    try {
+      await conferirPedidosDeExtra();
+    } catch (erro) {
+      logger.error({ erro }, "extras: a conferência falhou ao iniciar");
     }
 
     // Limpeza dos campos do contato 15 min depois da resolução: de 2 em 2 min, e
