@@ -2747,8 +2747,9 @@ apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
   diz isso.
 - **Nada vem do Conexa ao vivo.** Contratos e valor de antes são o retrato
   (`RetratoDeRenovacao`); pagamentos são as cobranças que as notas fiscais já registram
-  (`CobrancaFiscal`, com venda e contrato de cada item); o nome é o da tarefa na
-  conferência de datas.
+  (`CobrancaFiscal`, com venda e contrato de cada item, de todos os clientes, desde oito
+  meses antes do mês); os contratos ativos de hoje e o nome são a foto da conferência de
+  datas (`ConferenciaDeData`).
 - **"Pago" é a régua do fechamento no pagamento** (`pagouOCicloNovo`): a primeira cobrança
   depois do lote com a venda DESTE contrato no valor reajustado. ⚠ **Com um centavo de
   folga** (`FOLGA_DE_UM_CENTAVO`, em `fechamento.ts`, a mesma para os dois): o Conexa
@@ -2766,19 +2767,44 @@ apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
   de novembro/2026), calculado do percentual, como a aba da leva. ⚠ Sem a exigência de
   a ida e volta fechar no centavo que a propagação tem: lá ela protege a comparação com
   o valor escrito na tarefa; aqui só jogava contratos pagos para "conferir".
-- **Três listas além da que conta:** `conferir` (o cliente pagou no mês uma cobrança que
-  pode ser a renovação e não provou: fatura antiga, contratual sem venda ligada, ou falta
-  o valor de antes — uma pessoa decide), `aguardando` (reajustado sem o ciclo novo pago)
-  e a contagem dos pagos em outro mês. Contrato de R$ 0 não entra em nenhuma.
+- **Três listas além da que conta:** `conferir` (o que a regra não decide sozinha:
+  cobrança do mês com a venda do contrato sem valor legível ou num valor que não é nem o
+  novo nem o de antes, contratual sem venda ligada, falta o valor de antes, ou troca
+  ambígua — uma pessoa decide), `aguardando` (reajustado sem o ciclo novo pago; o motivo
+  diz quando o contrato já não está ativo) e a contagem dos pagos em outro mês. Contrato
+  de R$ 0 não entra em nenhuma.
 - ⚠ **Novembro/2026 foi fechado à mão** (R$ 1.791,96 na planilha). O sistema dá
   R$ 1.043,10 para o mesmo mês: o retrato só existe desde 10/11, `CobrancaFiscal` não
   tem todo outubro, e a planilha conta o que esta régua manda conferir. A apuração
   completa é de dezembro em diante; a tela diz isso.
-- ⏳ **Quatro critérios esperam o Laércio** (perguntas de 02/12), cada um numa função:
-  renovação paga ANTES do mês da leva entra no mês do pagamento ou no da leva
-  (`mesDaComissao`); fatura ANTIGA paga depois do lote conta ou espera a primeira no
-  valor novo (hoje espera, em `conferir`); troca de contrato (o novo não tem valor de
-  antes); e valor de antes com renegociação no ano (hoje, o da véspera do lote).
+- **As quatro respostas do Laércio (02/12/2026)**, cada uma numa função:
+  - **Renovação paga ANTES do mês da leva entra no mês do PAGAMENTO** (`mesDaComissao`):
+    *"teoricamente em outubro"*.
+  - **Fatura ANTIGA paga depois do lote não é renovação** (`pistasDePagamento`): sobre o
+    5010, *"realmente ele não renovou e eu tirei da lista"*. A venda do contrato no valor
+    de antes do lote (com um centavo de folga) não é pista: o contrato fica em
+    `aguardando`, com o motivo "é de um ciclo anterior", e não em `conferir`.
+  - **Valor de antes com renegociação no ano é o da véspera do lote** (`valorDeAntes`): no
+    1858, *"ajustado"* — ele corrigiu a planilha para o que o sistema já dava.
+  - **Troca de contrato conta como renovação** (`trocasNaRenovacao`): sobre o 2190,
+    *"conta como tal"*. É troca quando um contrato das levas da janela ACABOU (não está
+    na foto dos ativos) e o mesmo cliente tem um contrato NOVO (id maior, fora do retrato
+    da janela) pago na janela da renovação do que acabou — de 120 dias antes a 60 depois
+    da fidelidade dele. A diferença é por mês entre o novo e o de antes do lote do que
+    acabou (sem lote no ciclo, o valor dele), com o mesmo teto; a periodicidade do novo
+    vem do NOME do plano (`periodicidadeDoNome`: "(Bianual) Mensal" é mensal; nome sem
+    nenhuma vai para `conferir`). Dois novos para um, ou um novo para dois, também vão
+    para `conferir`. O que acabou sai de `aguardando`.
+  - ⚠ **A troca que o sistema não prova ter sido na renovação vai para `conferir`, sem
+    contar** (`trocasForaDaJanela`): contrato novo pago pela primeira vez no mês e, até
+    75 dias antes, o último pagamento de um contrato do mesmo cliente que acabou e não é
+    das levas da janela. É o caso do próprio 2190 em novembro/2026 (o antigo, 5025,
+    acabou antes de o retrato existir) — e é também a troca no meio do ano, que não é
+    renovação. De dezembro em diante, o contrato da leva está sempre no retrato (que só
+    acrescenta, nunca apaga), e a troca na renovação conta sozinha.
+  - Medido contra a produção em 02/12: novembro continua em R$ 1.043,10 (o 2190 em
+    `conferir`, o 5010 em `aguardando`), dezembro em R$ 20,31; nenhuma troca na janela
+    de dezembro até aqui.
 - ⚠ **A One não aparece**: a unidade dela é invisível ao token do sistema (só 3 e 4).
   Quando passar a ser lida, o id entra em `TETO_POR_UNIDADE` com R$ 1.000.
 

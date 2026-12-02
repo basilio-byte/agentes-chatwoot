@@ -109,6 +109,7 @@ export function ComissaoDaRenovacao({
   const ultima = apuracao.levas[apuracao.levas.length - 1];
   const comTeto = linhas.filter((l) => l.tetoAplicado).length;
   const deduzidos = linhas.filter((l) => l.origemDoAnterior === "deduzido").length;
+  const trocas = linhas.filter((l) => l.origemDoAnterior === "troca").length;
 
   const campos: Campo[] = [
     {
@@ -143,7 +144,9 @@ export function ComissaoDaRenovacao({
         <strong>por mês</strong> entre o valor renovado e o de antes do lote (no anual, dividida
         por 12), até {reais(TETO_PADRAO_CENTAVOS)} por contrato. Pago é a primeira cobrança depois
         do lote com a venda deste contrato no valor novo — a mesma régua do fechamento no
-        pagamento.
+        pagamento; a fatura antiga paga depois do lote não conta. A renovação paga antes do mês
+        da leva entra no mês do pagamento, e a troca de contrato na renovação conta como
+        renovação.
         {apuracao.lidoEm && (
           <>
             {" "}
@@ -155,9 +158,13 @@ export function ComissaoDaRenovacao({
       <Aviso tone="warning">
         Novembro de 2026 foi fechado à mão: o retrato dos valores só existe desde 10/11, e o
         número desta tela não é o oficial daquele mês. A unidade da One não aparece aqui (o
-        sistema não enxerga essa unidade no Conexa). Quatro critérios ainda esperam a resposta do
-        Laércio: renovação paga antes do mês da leva, fatura antiga paga depois do lote, troca de
-        contrato e valor de antes com renegociação no ano.
+        sistema não enxerga essa unidade no Conexa).
+        {!apuracao.ativosLidosEm && (
+          <>
+            {" "}
+            A foto dos contratos ativos ainda não existe: a troca de contrato não foi procurada.
+          </>
+        )}
       </Aviso>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -202,6 +209,12 @@ export function ComissaoDaRenovacao({
                     ? ` · ${ROTULO_DA_PERIODICIDADE[l.periodicidade.toLowerCase()] ?? l.periodicidade}`
                     : ""}
                 </div>
+                {l.contratoAnteriorId !== null && (
+                  <div className="text-xs text-muted">
+                    <Badge tone="neutral">troca</Badge> do contrato {l.contratoAnteriorId}
+                    {l.planoAnterior ? ` · ${l.planoAnterior}` : ""}
+                  </div>
+                )}
               </td>
               <td className="whitespace-nowrap">{rotuloDoMes(l.leva)}</td>
               <td className="text-right whitespace-nowrap tabular-nums">
@@ -237,9 +250,15 @@ export function ComissaoDaRenovacao({
         </Card>
       )}
 
-      {(comTeto > 0 || deduzidos > 0) && (
+      {(comTeto > 0 || deduzidos > 0 || trocas > 0) && (
         <p className="text-xs text-muted">
           {comTeto > 0 && <>{plural(comTeto, "contrato")} bateu no teto. </>}
+          {trocas > 0 && (
+            <>
+              {plural(trocas, "troca")} de contrato na renovação: o valor anterior é o do contrato
+              que acabou, antes do lote, e a diferença por mês é entre os dois.{" "}
+            </>
+          )}
           {deduzidos > 0 && (
             <>
               Em {plural(deduzidos, "contrato")} o valor anterior foi calculado do percentual de
@@ -258,9 +277,10 @@ export function ComissaoDaRenovacao({
             padraoAberto
           >
             <p className="text-xs text-muted">
-              O cliente pagou no mês, mas a cobrança não prova a renovação deste contrato (fatura
-              antiga, venda sem contrato ligado) ou falta o valor de antes. Não entram no total:
-              uma pessoa decide.
+              O que a regra não decide sozinha: o cliente pagou no mês, mas a cobrança não prova a
+              renovação deste contrato (venda sem contrato ligado), falta o valor de antes, ou é
+              uma troca de contrato ambígua ou que o sistema não prova ter sido na renovação. Não
+              entram no total: uma pessoa decide.
             </p>
             <TabelaDePendentes linhas={apuracao.conferir} nomes={nomes} />
           </Recolhivel>
@@ -273,7 +293,8 @@ export function ComissaoDaRenovacao({
           >
             <p className="text-xs text-muted">
               Contratos das levas da janela já reajustados e sem cobrança paga do ciclo novo até
-              agora. Não descontam nada: só entram no mês em que forem pagos.
+              agora (a fatura antiga paga depois do lote não conta). Não descontam nada: só entram
+              no mês em que forem pagos. O motivo diz quando o contrato já não está ativo.
             </p>
             <TabelaDePendentes linhas={apuracao.aguardando} nomes={nomes} />
           </Recolhivel>

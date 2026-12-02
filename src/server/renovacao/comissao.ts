@@ -1,6 +1,6 @@
 import { pagouOCicloNovo, type CobrancaPaga } from "./fechamento";
 import { loteAnteriorAoRetrato, loteChegou } from "./propagacao";
-import { diferencaMensal } from "./regras";
+import { diferencaMensal, MESES_POR_PERIODICIDADE } from "./regras";
 
 /**
  * A comissão de renovação: quanto o financeiro ganha pelos contratos que
@@ -22,12 +22,14 @@ import { diferencaMensal } from "./regras";
  *
  * Tudo aqui é puro e testado; a leitura do banco está em `comissao-consulta.ts`.
  *
- * ⚠ **Quatro critérios dependem de resposta do Laércio** (perguntas enviadas em
- * 02/12/2026), e cada um mora numa função só, para mudar sem mexer no resto:
- * o mês em que entra a renovação paga ANTES da leva (`mesDaComissao`), a fatura
- * antiga paga depois do lote (`pagouOCicloNovo` exige a venda no valor novo), a
- * troca de contrato (o contrato novo não tem "valor de antes" no retrato) e o
- * valor de antes quando houve renegociação no ano (`valorDeAntes`).
+ * **As quatro respostas do Laércio (02/12/2026)**, cada uma numa função:
+ * - a renovação paga ANTES do mês da leva entra no mês do PAGAMENTO
+ *   (`mesDaComissao`): "teoricamente em outubro";
+ * - a fatura ANTIGA paga depois do lote não é renovação: "realmente ele não
+ *   renovou" — fica em "aguardando", não em "conferir" (`pistasDePagamento`);
+ * - TROCA de contrato conta como renovação: "conta como tal" (`trocasDoMes`);
+ * - o valor de antes é o da véspera do lote (`valorDeAntes`): no 1858 ele
+ *   ajustou a planilha para isso.
  */
 
 /** Teto por contrato, em centavos, quando a unidade não tem um próprio. */
@@ -68,6 +70,13 @@ export const PRIMEIRO_MES = "2026-11";
 export const DIAS_ANTES_DA_FIDELIDADE = 120;
 export const DIAS_DEPOIS_DA_FIDELIDADE = 60;
 
+/**
+ * Na pista de troca FORA da renovação (`trocasForaDaJanela`): até quantos dias
+ * depois do último pagamento do contrato que acabou o primeiro pagamento do novo
+ * ainda sugere troca. Medido em 02/12/2026: o 2190 levou 24 dias.
+ */
+export const DIAS_PARA_TROCA = 75;
+
 export type ContratoDaComissao = {
   contratoId: number;
   clienteId: number;
@@ -89,6 +98,17 @@ export type VendaDaCobranca = {
   id: number;
   contratoId: number | null;
   valorCentavos: number | null;
+  /** O nome do produto/plano na venda — o único lugar onde o contrato que acabou ainda tem nome. */
+  nome?: string | null;
+};
+
+/** Um contrato ativo hoje no Conexa, da foto diária da conferência de datas. */
+export type ContratoAtivo = {
+  contratoId: number;
+  clienteId: number;
+  plano: string | null;
+  valorCentavos: number | null;
+  fidelidade: string | null;
 };
 
 export type CobrancaDaComissao = {
@@ -103,19 +123,26 @@ export type CobrancaDaComissao = {
   vendas: VendaDaCobranca[];
 };
 
-export type OrigemDoAnterior = "retrato" | "deduzido";
+/** De onde saiu o valor de antes: o retrato do lote, o percentual, ou o contrato trocado. */
+export type OrigemDoAnterior = "retrato" | "deduzido" | "troca";
 
 export type LinhaDaComissao = {
   contratoId: number;
   clienteId: number;
+  /** Na troca, a leva do contrato que acabou: é a renovação dele que virou o contrato novo. */
   leva: string;
-  fidelidade: string;
+  /** Nula no contrato novo da troca que não tem fidelidade no Conexa. */
+  fidelidade: string | null;
   plano: string | null;
   periodicidade: string | null;
   anteriorCentavos: number;
   origemDoAnterior: OrigemDoAnterior;
+  /** Na troca: o contrato que acabou, e o plano dele. */
+  contratoAnteriorId: number | null;
+  planoAnterior: string | null;
   atualCentavos: number;
-  reajusteEm: string;
+  /** Nulo na troca de contrato. */
+  reajusteEm: string | null;
   reajustePct: number | null;
   /** A diferença POR MÊS, em centavos. Negativa quando o valor caiu. */
   diferencaCentavos: number;
@@ -130,11 +157,11 @@ export type LinhaDaComissao = {
 export type ContratoPendente = {
   contratoId: number;
   clienteId: number;
-  leva: string;
-  fidelidade: string;
+  leva: string | null;
+  fidelidade: string | null;
   plano: string | null;
   atualCentavos: number;
-  reajusteEm: string;
+  reajusteEm: string | null;
   motivo: string;
 };
 
@@ -167,10 +194,15 @@ export function inteiro(v: unknown) {
 export function vendasGravadas(itens: unknown): VendaDaCobranca[] {
   if (!Array.isArray(itens)) return [];
   const vendas: VendaDaCobranca[] = [];
-  for (const bruto of itens as { id?: unknown; contratoId?: unknown; valorCentavos?: unknown }[]) {
+  for (const bruto of itens as { id?: unknown; contratoId?: unknown; valorCentavos?: unknown; nome?: unknown }[]) {
     const id = inteiro(bruto?.id);
     if (id === null) continue;
-    vendas.push({ id, contratoId: inteiro(bruto.contratoId), valorCentavos: inteiro(bruto.valorCentavos) });
+    vendas.push({
+      id,
+      contratoId: inteiro(bruto.contratoId),
+      valorCentavos: inteiro(bruto.valorCentavos),
+      nome: typeof bruto.nome === "string" ? bruto.nome : null,
+    });
   }
   return vendas;
 }
@@ -198,9 +230,9 @@ export function mesesDaComissao(hoje: string) {
 }
 
 /**
- * Em que mês a renovação paga entra: o do PAGAMENTO. ⏳ Pergunta 1 ao Laércio
- * (02/12/2026): a leva de novembro paga em outubro entra em outubro (adiantada)
- * ou em novembro? Se for na leva, é aqui que muda.
+ * Em que mês a renovação paga entra: o do PAGAMENTO, também quando foi paga
+ * antes do mês da leva. Resposta do Laércio (02/12/2026) à leva de novembro paga
+ * em outubro: "teoricamente em outubro".
  */
 export function mesDaComissao(pagaEm: string) {
   return pagaEm.slice(0, 7);
@@ -210,6 +242,12 @@ function diasEntre(de: string, ate: string) {
   const [a1, m1, d1] = de.split("-").map(Number);
   const [a2, m2, d2] = ate.split("-").map(Number);
   return Math.round((Date.UTC(a2, m2 - 1, d2) - Date.UTC(a1, m1 - 1, d1)) / 86_400_000);
+}
+
+/** `AAAA-MM-DD` somado de `n` dias. */
+export function somarDias(diaIso: string, n: number) {
+  const [a, m, d] = diaIso.split("-").map(Number);
+  return new Date(Date.UTC(a, m - 1, d + n)).toISOString().slice(0, 10);
 }
 
 /** O reajuste de agora é o DESTE ciclo (e não o do ano passado)? */
@@ -223,6 +261,9 @@ export function reajusteDoCiclo(c: Pick<ContratoDaComissao, "reajusteEm" | "fide
  * O valor de antes do lote deste ciclo.
  *
  * - O retrato CONGELADO no lote é o valor exato da véspera (`loteChegou`).
+ *   Vale também quando o contrato foi renegociado no ano: o de antes é o da
+ *   véspera do lote, não o de um ano atrás (no 1858, o Laércio ajustou a
+ *   planilha para isso em 02/12/2026).
  * - Quando o lote veio antes de o retrato existir (a leva de novembro/2026), o
  *   valor de antes é CALCULADO do percentual (valor ÷ (1 + %)), a mesma conta
  *   da aba da leva (`valorAnterior`).
@@ -231,9 +272,6 @@ export function reajusteDoCiclo(c: Pick<ContratoDaComissao, "reajusteEm" | "fide
  * porque compara o resultado com o valor escrito na tarefa. Aqui essa exigência
  * não protege nada — o erro máximo é de um centavo — e jogava para "conferir"
  * contratos pagos em que o Conexa arredondou diferente (3 em novembro/2026).
- *
- * ⏳ Pergunta 4 ao Laércio: quando o contrato foi renegociado no ano, o "de
- * antes" é o da véspera do lote (é o que esta função dá) ou o de um ano atrás?
  */
 export function valorDeAntes(
   c: ContratoDaComissao,
@@ -270,13 +308,13 @@ export function dividir(totalCentavos: number, divisao = DIVISAO) {
 /**
  * O contrato já teve o ciclo novo pago? A MESMA régua do fechamento no
  * pagamento (`pagouOCicloNovo`): a cobrança paga depois do lote, com a venda
- * DESTE contrato no valor reajustado, pagando pelo menos esse valor.
- *
- * ⏳ Pergunta 2 ao Laércio: o cliente que pagou depois do lote uma fatura ANTIGA
- * (venda no valor de antes) ainda não conta — conta quando pagar a primeira no
- * valor novo. É o que esta régua faz.
+ * DESTE contrato no valor reajustado, pagando pelo menos esse valor. A fatura
+ * ANTIGA paga depois do lote não conta (ver `pistasDePagamento`).
  */
-export function pagamentoDoCiclo(c: ContratoDaComissao, cobrancas: CobrancaDaComissao[]) {
+export function pagamentoDoCiclo(
+  c: Pick<ContratoDaComissao, "contratoId" | "clienteId" | "reajusteEm" | "valorAtualCentavos">,
+  cobrancas: CobrancaDaComissao[],
+) {
   const vendasDoContrato = new Map<number, number | null>();
   const pagas: CobrancaPaga[] = [];
   for (const cob of cobrancas) {
@@ -303,19 +341,31 @@ export function pagamentoDoCiclo(c: ContratoDaComissao, cobrancas: CobrancaDaCom
 
 /**
  * O cliente pagou no mês, depois do lote, uma cobrança que PODE ser a
- * renovação deste contrato e não provou: ou ela traz a venda dele (no valor de
- * antes, ou sem valor legível), ou é contratual e não traz venda de contrato
- * nenhum (itens não lidos). Cobrança só de OUTROS contratos não é pista.
+ * renovação deste contrato e não provou: ou ela traz a venda dele num valor que
+ * não é nem o novo nem o de antes (ou sem valor legível), ou é contratual e não
+ * traz venda de contrato nenhum (itens não lidos). Cobrança só de OUTROS
+ * contratos não é pista.
+ *
+ * ⚠ **A fatura ANTIGA não é pista** (resposta do Laércio, 02/12/2026, sobre o
+ * 5010: "realmente ele não renovou e eu tirei da lista"). A venda dele no valor
+ * de antes do lote prova que é o ciclo anterior: o contrato fica em
+ * "aguardando", com o motivo dizendo isso, e não em "conferir".
  */
 export function pistasDePagamento(
   c: ContratoDaComissao,
   cobrancas: CobrancaDaComissao[],
   mes: string,
 ) {
+  const antes = valorDeAntes(c);
+  const valorAntigo = "centavos" in antes ? antes.centavos : null;
+  const ehAntiga = (v: VendaDaCobranca) =>
+    v.valorCentavos !== null && valorAntigo !== null && Math.abs(v.valorCentavos - valorAntigo) <= 1;
+
   return cobrancas.filter((cob) => {
     if (cob.clienteId !== c.clienteId || !cob.pagaEm) return false;
     if (mesDaComissao(cob.pagaEm) !== mes || cob.pagaEm < (c.reajusteEm ?? "")) return false;
-    if (cob.vendas.some((v) => v.contratoId === c.contratoId)) return true;
+    const doContrato = cob.vendas.filter((v) => v.contratoId === c.contratoId);
+    if (doContrato.length) return !doContrato.every(ehAntiga);
     const temContrato = cob.vendas.some((v) => v.contratoId !== null);
     return (cob.tipo ?? "").toLowerCase() === "contractual" && !temContrato;
   });
@@ -329,7 +379,7 @@ function pendente(c: ContratoDaComissao, motivo: string): ContratoPendente {
     fidelidade: c.fidelidade,
     plano: c.plano,
     atualCentavos: c.valorAtualCentavos,
-    reajusteEm: c.reajusteEm as string,
+    reajusteEm: c.reajusteEm,
     motivo,
   };
 }
@@ -339,24 +389,265 @@ function dia(iso: string) {
   return `${d}/${m}/${a}`;
 }
 
+const PERIODICIDADE_NO_NOME: readonly [RegExp, string][] = [
+  [/\bmensal\b/, "monthly"],
+  [/\bbimestral\b/, "bimonthly"],
+  [/\btrimestral\b/, "quarterly"],
+  [/\bsemestral\b/, "semester"],
+  // `\b` antes de "anual" deixa de fora o "Bianual", que é a DURAÇÃO do contrato, não a cobrança.
+  [/\banual\b/, "yearly"],
+];
+
+/**
+ * A periodicidade da cobrança pelo NOME do plano (o contrato novo da troca não
+ * está no retrato, e a foto da conferência de datas não guarda periodicidade).
+ * "Seatech - EV Litoral (Bianual) Mensal" é mensal; nome sem nenhuma, ou com
+ * duas, não vira palpite.
+ */
+export function periodicidadeDoNome(nome: string | null | undefined): string | null {
+  if (!nome) return null;
+  const texto = nome.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const achadas = new Set(PERIODICIDADE_NO_NOME.filter(([re]) => re.test(texto)).map(([, p]) => p));
+  return achadas.size === 1 ? [...achadas][0] : null;
+}
+
+/** O que cada contrato recebeu: os pagamentos, com a soma das vendas dele em cada cobrança. */
+function pagamentosPorContrato(cobrancas: CobrancaDaComissao[]) {
+  const porContrato = new Map<
+    number,
+    { clienteId: number; pagamentos: { cobrancaId: number; pagaEm: string; nome: string | null }[] }
+  >();
+  for (const cob of cobrancas) {
+    if (!cob.pagaEm) continue;
+    const vistos = new Set<number>();
+    for (const v of cob.vendas) {
+      if (v.contratoId === null || vistos.has(v.contratoId)) continue;
+      vistos.add(v.contratoId);
+      const atual = porContrato.get(v.contratoId) ?? { clienteId: cob.clienteId, pagamentos: [] };
+      atual.pagamentos.push({ cobrancaId: cob.id, pagaEm: cob.pagaEm, nome: v.nome ?? null });
+      porContrato.set(v.contratoId, atual);
+    }
+  }
+  for (const c of porContrato.values()) c.pagamentos.sort((a, b) => a.pagaEm.localeCompare(b.pagaEm));
+  return porContrato;
+}
+
+type ResultadoDasTrocas = {
+  linhas: LinhaDaComissao[];
+  conferir: ContratoPendente[];
+  pagosEmOutroMes: number;
+  /** Os contratos que ACABARAM e a troca já explicou: saem do fluxo de renovação. */
+  explicados: Set<number>;
+};
+
+/**
+ * **A troca de contrato na renovação conta como renovação** (resposta do
+ * Laércio, 02/12/2026, sobre o 2190: "conta como tal").
+ *
+ * É troca quando um contrato das levas da janela ACABOU (não está entre os
+ * ativos de hoje) e o mesmo cliente tem um contrato NOVO (id maior, fora do
+ * retrato da janela) pago na janela da renovação do que acabou — de 120 dias
+ * antes a 60 depois da fidelidade dele, a mesma régua de `reajusteDoCiclo`.
+ * "Pago" é a régua de sempre: a primeira cobrança com a venda do contrato novo
+ * cobrindo o valor dele.
+ *
+ * A comissão é a diferença POR MÊS entre o novo e o valor de antes do lote do
+ * que acabou (sem lote no ciclo, o valor dele), com o mesmo teto. Na dúvida, uma
+ * pessoa decide: dois contratos novos para um que acabou, ou um novo disputado
+ * por dois, ou periodicidade que o nome do plano não diz, vão para "conferir".
+ */
+export function trocasNaRenovacao(entrada: {
+  mes: string;
+  contratos: ContratoDaComissao[];
+  ativos: ContratoAtivo[];
+  cobrancas: CobrancaDaComissao[];
+}): ResultadoDasTrocas {
+  const { mes, contratos, ativos, cobrancas } = entrada;
+  const ativo = new Set(ativos.map((a) => a.contratoId));
+  const daJanela = new Set(contratos.map((c) => c.contratoId));
+  const empresaDa = new Map(cobrancas.map((c) => [c.id, c.empresaId]));
+
+  type Novo = { novo: ContratoAtivo; cobrancaId: number; pagaEm: string };
+  const pares: { antigo: ContratoDaComissao; novos: Novo[] }[] = [];
+  for (const antigo of contratos) {
+    if (ativo.has(antigo.contratoId) || antigo.valorAtualCentavos <= 0 || !antigo.fidelidade) continue;
+    const desde = somarDias(antigo.fidelidade, -DIAS_ANTES_DA_FIDELIDADE);
+    const ate = somarDias(antigo.fidelidade, DIAS_DEPOIS_DA_FIDELIDADE);
+    const novos: Novo[] = [];
+    for (const novo of ativos) {
+      if (novo.clienteId !== antigo.clienteId || novo.contratoId <= antigo.contratoId) continue;
+      if (daJanela.has(novo.contratoId) || !novo.valorCentavos || novo.valorCentavos <= 0) continue;
+      const pago = pagamentoDoCiclo(
+        { contratoId: novo.contratoId, clienteId: novo.clienteId, reajusteEm: desde, valorAtualCentavos: novo.valorCentavos },
+        cobrancas,
+      );
+      if (pago.pagou && pago.evidencia.pagaEm <= ate) {
+        novos.push({ novo, cobrancaId: pago.evidencia.cobrancaId, pagaEm: pago.evidencia.pagaEm });
+      }
+    }
+    if (novos.length) pares.push({ antigo, novos });
+  }
+
+  const disputa = new Map<number, number>();
+  for (const p of pares) for (const n of p.novos) disputa.set(n.novo.contratoId, (disputa.get(n.novo.contratoId) ?? 0) + 1);
+
+  const resultado: ResultadoDasTrocas = { linhas: [], conferir: [], pagosEmOutroMes: 0, explicados: new Set() };
+  for (const { antigo, novos } of pares) {
+    resultado.explicados.add(antigo.contratoId);
+    const ids = novos.map((n) => n.novo.contratoId).join(", ");
+    if (novos.length > 1) {
+      resultado.conferir.push(
+        pendente(antigo, `o contrato acabou e o cliente tem ${novos.length} contratos novos pagos na renovação (${ids}): não dá para saber qual é a troca`),
+      );
+      continue;
+    }
+    const [{ novo, cobrancaId, pagaEm }] = novos;
+    if ((disputa.get(novo.contratoId) ?? 0) > 1) {
+      resultado.conferir.push(
+        pendente(antigo, `o contrato acabou e o contrato novo ${novo.contratoId} substitui mais de um contrato deste cliente: uma pessoa decide`),
+      );
+      continue;
+    }
+    if (mesDaComissao(pagaEm) !== mes) {
+      resultado.pagosEmOutroMes++;
+      continue;
+    }
+
+    const pago = `trocado pelo contrato ${novo.contratoId}, pago em ${dia(pagaEm)} (cobrança ${cobrancaId})`;
+    const antes = valorDeAntes(antigo);
+    const anteriorCentavos =
+      "centavos" in antes ? antes.centavos : reajusteDoCiclo(antigo) ? null : antigo.valorAtualCentavos;
+    if (anteriorCentavos === null) {
+      resultado.conferir.push(pendente(antigo, `${pago}, mas ${"motivo" in antes ? antes.motivo : ""}`));
+      continue;
+    }
+    const periodicidade = periodicidadeDoNome(novo.plano);
+    const mesesNovo = periodicidade ? MESES_POR_PERIODICIDADE[periodicidade] : undefined;
+    const mesesAntigo = MESES_POR_PERIODICIDADE[(antigo.periodicidade ?? "").toLowerCase()] ?? 1;
+    if (!mesesNovo) {
+      resultado.conferir.push(
+        pendente(antigo, `${pago}, mas o nome do plano novo ("${novo.plano ?? "sem nome"}") não diz se ele é mensal, semestral ou anual`),
+      );
+      continue;
+    }
+
+    const diferencaCentavos = Math.round(novo.valorCentavos! / mesesNovo - anteriorCentavos / mesesAntigo);
+    const empresaId = empresaDa.get(cobrancaId) ?? 0;
+    const tetoCentavos = tetoDaUnidade(empresaId);
+    resultado.linhas.push({
+      contratoId: novo.contratoId,
+      clienteId: novo.clienteId,
+      leva: antigo.leva,
+      fidelidade: novo.fidelidade,
+      plano: novo.plano,
+      periodicidade,
+      anteriorCentavos,
+      origemDoAnterior: "troca",
+      contratoAnteriorId: antigo.contratoId,
+      planoAnterior: antigo.plano,
+      atualCentavos: novo.valorCentavos!,
+      reajusteEm: null,
+      reajustePct: null,
+      diferencaCentavos,
+      comissaoCentavos: comissaoDoContrato(diferencaCentavos, tetoCentavos),
+      tetoCentavos,
+      tetoAplicado: diferencaCentavos > tetoCentavos,
+      cobrancaId,
+      pagaEm,
+      empresaId,
+    });
+  }
+  return resultado;
+}
+
+/**
+ * A troca que o sistema NÃO consegue provar que foi na renovação: um contrato
+ * novo começou a ser pago no mês e, até {@link DIAS_PARA_TROCA} dias antes, o
+ * mesmo cliente pagou pela última vez um contrato que acabou e não é das levas
+ * da janela. Pode ser a troca da renovação de um contrato de antes do retrato
+ * (o caso do 2190 em novembro/2026: o antigo acabou antes de 10/11), ou uma
+ * troca no meio do ano, que não é renovação. Vai para "conferir", sem contar.
+ */
+export function trocasForaDaJanela(entrada: {
+  mes: string;
+  contratos: ContratoDaComissao[];
+  ativos: ContratoAtivo[];
+  cobrancas: CobrancaDaComissao[];
+  /** Os contratos novos que a troca na renovação já usou. */
+  usados: Set<number>;
+}): ContratoPendente[] {
+  const { mes, ativos, usados } = entrada;
+  const ativo = new Set(ativos.map((a) => a.contratoId));
+  const daJanela = new Set(entrada.contratos.map((c) => c.contratoId));
+  const porContrato = pagamentosPorContrato(entrada.cobrancas);
+  const conferir: ContratoPendente[] = [];
+
+  for (const novo of ativos) {
+    if (daJanela.has(novo.contratoId) || usados.has(novo.contratoId) || !novo.valorCentavos) continue;
+    const primeiro = porContrato.get(novo.contratoId)?.pagamentos[0];
+    if (!primeiro || mesDaComissao(primeiro.pagaEm) !== mes) continue;
+
+    const antigos: string[] = [];
+    for (const [id, antigo] of porContrato) {
+      if (antigo.clienteId !== novo.clienteId || id >= novo.contratoId) continue;
+      if (ativo.has(id) || daJanela.has(id)) continue;
+      const ultimo = antigo.pagamentos[antigo.pagamentos.length - 1];
+      const dias = diasEntre(ultimo.pagaEm, primeiro.pagaEm);
+      if (dias < 0 || dias > DIAS_PARA_TROCA) continue;
+      antigos.push(`${id}${ultimo.nome ? ` (${ultimo.nome})` : ""}, pago pela última vez em ${dia(ultimo.pagaEm)}`);
+    }
+    if (!antigos.length) continue;
+
+    conferir.push({
+      contratoId: novo.contratoId,
+      clienteId: novo.clienteId,
+      leva: null,
+      fidelidade: novo.fidelidade,
+      plano: novo.plano,
+      atualCentavos: novo.valorCentavos,
+      reajusteEm: null,
+      motivo:
+        `contrato novo, pago pela primeira vez em ${dia(primeiro.pagaEm)} (cobrança ${primeiro.cobrancaId}), ` +
+        `que pode ser a troca do contrato ${antigos.join("; ")}, que acabou. O que acabou não é de uma leva ` +
+        `desta janela (ou é de antes do retrato, de 10/11/2026): se a troca foi na renovação, conta.`,
+    });
+  }
+  return conferir;
+}
+
 /** A apuração do mês: o que conta, o que uma pessoa confere e o que ainda não foi pago. */
 export function apurarComissao(entrada: {
   mes: string;
   contratos: ContratoDaComissao[];
   cobrancas: CobrancaDaComissao[];
+  /**
+   * Os contratos ativos hoje (a foto da conferência de datas). Sem ela, a troca
+   * de contrato não é procurada e nada diz que um contrato acabou.
+   */
+  ativos?: ContratoAtivo[] | null;
 }): ApuracaoDaComissao {
   const { mes, cobrancas } = entrada;
   const levas = levasDaComissao(mes);
   const naJanela = entrada.contratos.filter((c) => levas.includes(c.leva));
+  const ativos = entrada.ativos ?? null;
+  const ativo = ativos ? new Set(ativos.map((a) => a.contratoId)) : null;
 
-  const linhas: LinhaDaComissao[] = [];
-  const conferir: ContratoPendente[] = [];
+  const trocas = ativos
+    ? trocasNaRenovacao({ mes, contratos: naJanela, ativos, cobrancas })
+    : { linhas: [], conferir: [], pagosEmOutroMes: 0, explicados: new Set<number>() };
+  const linhas: LinhaDaComissao[] = [...trocas.linhas];
+  const conferir: ContratoPendente[] = [...trocas.conferir];
+  if (ativos) {
+    const usados = new Set(trocas.linhas.map((l) => l.contratoId));
+    conferir.push(...trocasForaDaJanela({ mes, contratos: naJanela, ativos, cobrancas, usados }));
+  }
   const aguardando: ContratoPendente[] = [];
-  let pagosEmOutroMes = 0;
+  let pagosEmOutroMes = trocas.pagosEmOutroMes;
   let semReajusteDoCiclo = 0;
   const empresaDa = new Map(cobrancas.map((c) => [c.id, c.empresaId]));
 
   for (const c of naJanela) {
+    if (trocas.explicados.has(c.contratoId)) continue;
     // Contrato de R$ 0 (cortesia, plano antigo zerado) não renova nada.
     if (c.valorAtualCentavos <= 0) continue;
     if (!reajusteDoCiclo(c)) {
@@ -367,11 +658,12 @@ export function apurarComissao(entrada: {
     const pagamento = pagamentoDoCiclo(c, cobrancas);
     if (!pagamento.pagou) {
       const pistas = pistasDePagamento(c, cobrancas, mes);
+      const encerrado = ativo && !ativo.has(c.contratoId) ? "o contrato não está mais ativo no Conexa; " : "";
       if (pistas.length) {
         const ids = pistas.map((p) => p.id).join(", ");
-        conferir.push(pendente(c, `o cliente pagou no mês (cobrança ${ids}), mas ${pagamento.motivo}`));
+        conferir.push(pendente(c, `${encerrado}o cliente pagou no mês (cobrança ${ids}), mas ${pagamento.motivo}`));
       } else {
-        aguardando.push(pendente(c, pagamento.motivo));
+        aguardando.push(pendente(c, `${encerrado}${pagamento.motivo}`));
       }
       continue;
     }
@@ -404,8 +696,10 @@ export function apurarComissao(entrada: {
       periodicidade: c.periodicidade,
       anteriorCentavos: antes.centavos,
       origemDoAnterior: antes.origem,
+      contratoAnteriorId: null,
+      planoAnterior: null,
       atualCentavos: c.valorAtualCentavos,
-      reajusteEm: c.reajusteEm as string,
+      reajusteEm: c.reajusteEm,
       reajustePct: c.reajustePct,
       diferencaCentavos,
       comissaoCentavos,
@@ -419,7 +713,7 @@ export function apurarComissao(entrada: {
 
   linhas.sort((a, b) => a.pagaEm.localeCompare(b.pagaEm) || a.clienteId - b.clienteId || a.contratoId - b.contratoId);
   const porLeva = (a: ContratoPendente, b: ContratoPendente) =>
-    a.fidelidade.localeCompare(b.fidelidade) || a.clienteId - b.clienteId;
+    (a.fidelidade ?? "").localeCompare(b.fidelidade ?? "") || a.clienteId - b.clienteId;
   conferir.sort(porLeva);
   aguardando.sort(porLeva);
 

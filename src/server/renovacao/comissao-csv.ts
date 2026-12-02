@@ -25,6 +25,7 @@ const COLUNAS = [
   "Cliente",
   "Nº do cliente (Conexa)",
   "Contrato",
+  "Contrato anterior (troca)",
   "Plano",
   "Leva",
   "Periodicidade",
@@ -38,6 +39,12 @@ const COLUNAS = [
   "Paga em",
   "Observação",
 ];
+
+const ORIGEM: Record<LinhaDaComissao["origemDoAnterior"], string> = {
+  retrato: "Retrato (véspera do lote)",
+  deduzido: "Calculado do percentual",
+  troca: "Contrato anterior (troca de contrato)",
+};
 
 function celula(valor: string) {
   return /[;"\n\r]/.test(valor) ? `"${valor.replace(/"/g, '""')}"` : valor;
@@ -60,11 +67,12 @@ export function comissaoParaCsv(
     nomes[l.contratoId] ?? "",
     String(l.clienteId),
     String(l.contratoId),
+    l.contratoAnteriorId === null ? "" : String(l.contratoAnteriorId),
     l.plano ?? "",
     l.leva,
     periodicidade(l.periodicidade),
     reais(l.anteriorCentavos),
-    l.origemDoAnterior === "retrato" ? "Retrato (véspera do lote)" : "Calculado do percentual",
+    ORIGEM[l.origemDoAnterior],
     reais(l.atualCentavos),
     reais(l.diferencaCentavos),
     reais(l.comissaoCentavos),
@@ -79,8 +87,9 @@ export function comissaoParaCsv(
     nomes[p.contratoId] ?? "",
     String(p.clienteId),
     String(p.contratoId),
+    "",
     p.plano ?? "",
-    p.leva,
+    p.leva ?? "",
     "",
     "",
     "",
@@ -103,7 +112,7 @@ export function comissaoParaCsv(
   const resumo = (rotulo: string, centavos: number) => {
     const linha = [...vazio];
     linha[0] = rotulo;
-    linha[11] = reais(centavos);
+    linha[COLUNAS.indexOf("Comissão")] = reais(centavos);
     return linha;
   };
 

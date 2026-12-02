@@ -60,6 +60,27 @@ describe("planilha da comissão", () => {
     expect(linhas.find((l) => l.startsWith("Laércio;"))).toContain(";2,32;");
   });
 
+  it("a troca de contrato diz qual contrato acabou", () => {
+    const troca = apurarComissao({
+      mes: "2026-12",
+      contratos: [{ ...contrato, contratoId: 50, periodicidade: "monthly", valorCentavos: 10_000, valorAtualCentavos: 10_000, reajusteEm: "2025-11-20" }],
+      cobrancas: [
+        {
+          id: 6000,
+          empresaId: 3,
+          clienteId: 10,
+          tipo: "contractual",
+          pagaEm: "2026-12-10",
+          valorPagoCentavos: 12_000,
+          vendas: [{ id: 990, contratoId: 200, valorCentavos: 12_000 }],
+        },
+      ],
+      ativos: [{ contratoId: 200, clienteId: 10, plano: "Sala 02 Mensal", valorCentavos: 12_000, fidelidade: null }],
+    });
+    const linha = comissaoParaCsv(troca).split("\r\n")[1];
+    expect(linha).toContain(";10;200;50;Sala 02 Mensal;2026-12;Mensal;100,00;Contrato anterior (troca de contrato);120,00;20,00;20,00;");
+  });
+
   it("o arquivo leva o mês no nome", () => {
     expect(nomeDaPlanilhaDaComissao("2026-12")).toBe("comissao-de-renovacao-2026-12.csv");
   });

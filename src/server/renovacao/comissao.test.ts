@@ -6,10 +6,12 @@ import {
   vendasGravadas,
   levasDaComissao,
   mesesDaComissao,
+  periodicidadeDoNome,
   reajusteDoCiclo,
   TETO_PADRAO_CENTAVOS,
   valorDeAntes,
   type CobrancaDaComissao,
+  type ContratoAtivo,
   type ContratoDaComissao,
 } from "./comissao";
 
@@ -134,7 +136,7 @@ describe("apuração do mês", () => {
     expect(r.pagosEmOutroMes).toBe(1);
   });
 
-  it("a fatura antiga paga depois do lote vai para conferência, não conta", () => {
+  it("a fatura antiga paga depois do lote não é renovação: aguarda (o 5010)", () => {
     const antiga = cobranca({
       id: 4000,
       valorPagoCentavos: 10_000,
@@ -142,8 +144,21 @@ describe("apuração do mês", () => {
     });
     const r = apurarComissao({ mes: "2026-12", contratos: [contrato()], cobrancas: [antiga] });
     expect(r.linhas).toHaveLength(0);
+    expect(r.conferir).toHaveLength(0);
+    expect(r.aguardando).toHaveLength(1);
+  });
+
+  it("a venda sem valor legível continua sendo pista", () => {
+    const semValor = cobranca({ vendas: [{ id: 800, contratoId: 100, valorCentavos: null }] });
+    const r = apurarComissao({ mes: "2026-12", contratos: [contrato()], cobrancas: [semValor] });
     expect(r.conferir).toHaveLength(1);
-    expect(r.conferir[0].motivo).toContain("4000");
+    expect(r.conferir[0].motivo).toContain("5000");
+  });
+
+  it("o contrato que já não está ativo diz isso no motivo", () => {
+    const outro: ContratoAtivo = { contratoId: 7, clienteId: 99, plano: null, valorCentavos: 100, fidelidade: null };
+    const r = apurarComissao({ mes: "2026-12", contratos: [contrato()], cobrancas: [], ativos: [outro] });
+    expect(r.aguardando[0].motivo).toContain("não está mais ativo");
   });
 
   it("sem pagamento nenhum, aguarda", () => {
@@ -192,7 +207,7 @@ describe("apuração do mês", () => {
     expect(r.linhas).toHaveLength(1);
   });
 
-  it("dois centavos abaixo já não cobre", () => {
+  it("dois centavos abaixo já não cobre, e não é a fatura antiga: conferência", () => {
     const cob = cobranca({ valorPagoCentavos: 10_461, vendas: [{ id: 900, contratoId: 100, valorCentavos: 10_461 }] });
     const r = apurarComissao({ mes: "2026-12", contratos: [contrato()], cobrancas: [cob] });
     expect(r.linhas).toHaveLength(0);
@@ -242,12 +257,170 @@ describe("vendas gravadas na cobrança", () => {
         { nome: "sem id" },
       ]),
     ).toEqual([
-      { id: 1, contratoId: 7, valorCentavos: 100 },
-      { id: 2, contratoId: null, valorCentavos: null },
+      { id: 1, contratoId: 7, valorCentavos: 100, nome: "x" },
+      { id: 2, contratoId: null, valorCentavos: null, nome: null },
     ]);
   });
 
   it("o que não é lista vira lista vazia", () => {
     expect(vendasGravadas(null)).toEqual([]);
+  });
+});
+
+describe("periodicidade pelo nome do plano", () => {
+  it("lê a cobrança do nome", () => {
+    expect(periodicidadeDoNome("Contrato: Sala 06  - Loja 14 Mensal")).toBe("monthly");
+    expect(periodicidadeDoNome("EV - Endereço Fiscal Litoral Anual")).toBe("yearly");
+    expect(periodicidadeDoNome("Plano Semestral")).toBe("semester");
+  });
+
+  it("bianual é duração, não cobrança", () => {
+    expect(periodicidadeDoNome("Seatech - EV Litoral (Bianual) Mensal")).toBe("monthly");
+    expect(periodicidadeDoNome("EV Litoral - Bianual Black")).toBeNull();
+  });
+
+  it("nome sem periodicidade, ou com duas, não vira palpite", () => {
+    expect(periodicidadeDoNome("Sala Privativa")).toBeNull();
+    expect(periodicidadeDoNome("Mensal ou Anual")).toBeNull();
+    expect(periodicidadeDoNome(null)).toBeNull();
+  });
+});
+
+describe("troca de contrato (o 2190: \"conta como tal\")", () => {
+  /** O contrato da leva de dezembro que acabou: R$ 1.847,78, sem lote no ciclo. */
+  const antigo = contrato({
+    contratoId: 5025,
+    clienteId: 2190,
+    plano: "Contrato: Sala 09 - Loja 14 Mensal",
+    valorCentavos: 184_778,
+    valorAtualCentavos: 184_778,
+    reajusteEm: "2025-11-20",
+  });
+  /** O contrato novo, ativo hoje, sem fidelidade no Conexa. */
+  const novo: ContratoAtivo = {
+    contratoId: 12926,
+    clienteId: 2190,
+    plano: "Contrato: Sala 06  - Loja 14 Mensal",
+    valorCentavos: 370_000,
+    fidelidade: null,
+  };
+  const pagaNovo = cobranca({
+    id: 32930,
+    clienteId: 2190,
+    valorPagoCentavos: 370_000,
+    vendas: [{ id: 950, contratoId: 12926, valorCentavos: 370_000 }],
+  });
+
+  it("o contrato novo pago na janela da renovação conta, com a diferença para o que acabou", () => {
+    const r = apurarComissao({ mes: "2026-12", contratos: [antigo], cobrancas: [pagaNovo], ativos: [novo] });
+    expect(r.linhas).toHaveLength(1);
+    expect(r.linhas[0]).toMatchObject({
+      contratoId: 12926,
+      contratoAnteriorId: 5025,
+      origemDoAnterior: "troca",
+      leva: "2026-12",
+      anteriorCentavos: 184_778,
+      diferencaCentavos: 185_222,
+      comissaoCentavos: TETO_PADRAO_CENTAVOS,
+      tetoAplicado: true,
+      cobrancaId: 32930,
+    });
+    // O que acabou não fica aguardando nem conta como sem reajuste.
+    expect(r.aguardando).toHaveLength(0);
+    expect(r.semReajusteDoCiclo).toBe(0);
+  });
+
+  it("com o lote do ciclo no que acabou, o de antes é o da véspera do lote", () => {
+    const reajustado = { ...antigo, valorCentavos: 184_778, valorAtualCentavos: 193_333, reajusteEm: "2026-11-24" };
+    const r = apurarComissao({ mes: "2026-12", contratos: [reajustado], cobrancas: [pagaNovo], ativos: [novo] });
+    expect(r.linhas[0].anteriorCentavos).toBe(184_778);
+  });
+
+  it("no plano novo anual, a diferença é por mês dos dois lados", () => {
+    const anual = { ...novo, plano: "Sala 06 Anual", valorCentavos: 2_400_000 };
+    const cob = cobranca({ id: 32930, clienteId: 2190, valorPagoCentavos: 2_400_000, vendas: [{ id: 950, contratoId: 12926, valorCentavos: 2_400_000 }] });
+    const r = apurarComissao({ mes: "2026-12", contratos: [antigo], cobrancas: [cob], ativos: [anual] });
+    expect(r.linhas[0].diferencaCentavos).toBe(200_000 - 184_778);
+  });
+
+  it("enquanto o contrato que acabou estiver ativo, não é troca", () => {
+    const ativoAinda: ContratoAtivo = { contratoId: 5025, clienteId: 2190, plano: null, valorCentavos: 184_778, fidelidade: "2026-12-15" };
+    const r = apurarComissao({ mes: "2026-12", contratos: [antigo], cobrancas: [pagaNovo], ativos: [novo, ativoAinda] });
+    expect(r.linhas).toHaveLength(0);
+  });
+
+  it("contrato novo pago longe da renovação não é troca", () => {
+    const tarde = { ...pagaNovo, pagaEm: "2027-03-10" };
+    const r = apurarComissao({ mes: "2027-03", contratos: [antigo], cobrancas: [tarde], ativos: [novo] });
+    expect(r.linhas).toHaveLength(0);
+  });
+
+  it("contrato MAIS ANTIGO que o que acabou não é a troca dele", () => {
+    const velho = { ...novo, contratoId: 4000 };
+    const cob = cobranca({ id: 32930, clienteId: 2190, valorPagoCentavos: 370_000, vendas: [{ id: 950, contratoId: 4000, valorCentavos: 370_000 }] });
+    const r = apurarComissao({ mes: "2026-12", contratos: [antigo], cobrancas: [cob], ativos: [velho] });
+    expect(r.linhas).toHaveLength(0);
+  });
+
+  it("dois contratos novos para um que acabou: uma pessoa decide", () => {
+    const outro = { ...novo, contratoId: 12927 };
+    const cob = cobranca({
+      id: 32930,
+      clienteId: 2190,
+      valorPagoCentavos: 740_000,
+      vendas: [
+        { id: 950, contratoId: 12926, valorCentavos: 370_000 },
+        { id: 951, contratoId: 12927, valorCentavos: 370_000 },
+      ],
+    });
+    const r = apurarComissao({ mes: "2026-12", contratos: [antigo], cobrancas: [cob], ativos: [novo, outro] });
+    expect(r.linhas).toHaveLength(0);
+    expect(r.conferir).toHaveLength(1);
+    expect(r.conferir[0].motivo).toContain("2 contratos novos");
+  });
+
+  it("plano novo cujo nome não diz a periodicidade: conferência", () => {
+    const semNome = { ...novo, plano: "Sala Privativa 06" };
+    const r = apurarComissao({ mes: "2026-12", contratos: [antigo], cobrancas: [pagaNovo], ativos: [semNome] });
+    expect(r.linhas).toHaveLength(0);
+    expect(r.conferir[0].motivo).toContain("mensal, semestral ou anual");
+  });
+
+  it("troca paga em outro mês conta lá", () => {
+    const r = apurarComissao({ mes: "2027-01", contratos: [antigo], cobrancas: [pagaNovo], ativos: [novo] });
+    expect(r.linhas).toHaveLength(0);
+    expect(r.pagosEmOutroMes).toBe(1);
+    expect(r.aguardando).toHaveLength(0);
+  });
+
+  it("sem a foto dos contratos ativos, a troca não é procurada", () => {
+    const r = apurarComissao({ mes: "2026-12", contratos: [antigo], cobrancas: [pagaNovo] });
+    expect(r.linhas).toHaveLength(0);
+  });
+
+  it("o que acabou FORA do retrato da janela vira conferência, sem contar (novembro/2026)", () => {
+    const ultimoDoAntigo = cobranca({
+      id: 31572,
+      clienteId: 2190,
+      pagaEm: "2026-10-20",
+      valorPagoCentavos: 184_778,
+      vendas: [{ id: 940, contratoId: 5025, valorCentavos: 184_778, nome: "Contrato: Sala 09 - Loja 14 Mensal" }],
+    });
+    const primeiroDoNovo = { ...pagaNovo, pagaEm: "2026-11-13" };
+    const r = apurarComissao({
+      mes: "2026-11",
+      contratos: [],
+      cobrancas: [ultimoDoAntigo, primeiroDoNovo],
+      ativos: [novo],
+    });
+    expect(r.linhas).toHaveLength(0);
+    expect(r.conferir).toHaveLength(1);
+    expect(r.conferir[0]).toMatchObject({ contratoId: 12926, leva: null });
+    expect(r.conferir[0].motivo).toContain("5025");
+  });
+
+  it("sem contrato que acabou perto, o contrato novo é só venda nova", () => {
+    const r = apurarComissao({ mes: "2026-12", contratos: [], cobrancas: [pagaNovo], ativos: [novo] });
+    expect(r.conferir).toHaveLength(0);
   });
 });
