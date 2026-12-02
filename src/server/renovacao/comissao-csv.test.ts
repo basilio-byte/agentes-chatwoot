@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+
+import { apurarComissao, type ContratoDaComissao } from "./comissao";
+import { comissaoParaCsv, nomeDaPlanilhaDaComissao } from "./comissao-csv";
+
+const contrato: ContratoDaComissao = {
+  contratoId: 100,
+  clienteId: 10,
+  leva: "2026-12",
+  fidelidade: "2026-12-15",
+  plano: "Endereço Fiscal",
+  periodicidade: "yearly",
+  valorCentavos: 130_800,
+  valorAtualCentavos: 136_372,
+  reajusteDoRetrato: "2025-11-20",
+  reajusteEm: "2026-11-24",
+  reajustePct: 4.26,
+  reajusteIndice: "IPCA",
+};
+
+const apuracao = apurarComissao({
+  mes: "2026-12",
+  contratos: [contrato, { ...contrato, contratoId: 101, clienteId: 11 }],
+  cobrancas: [
+    {
+      id: 5000,
+      empresaId: 3,
+      clienteId: 10,
+      tipo: "contractual",
+      pagaEm: "2026-12-10",
+      valorPagoCentavos: 136_372,
+      vendas: [{ id: 900, contratoId: 100, valorCentavos: 136_372 }],
+    },
+  ],
+});
+
+describe("planilha da comissão", () => {
+  const csv = comissaoParaCsv(apuracao, { 100: "(10) EMPRESA; TESTE" });
+  const linhas = csv.replace(/^﻿/, "").split("\r\n");
+
+  it("abre com BOM e fecha com CRLF, para o Excel em português", () => {
+    expect(csv.startsWith("﻿")).toBe(true);
+    expect(csv.endsWith("\r\n")).toBe(true);
+  });
+
+  it("a linha que conta traz vírgula no decimal e escapa o ponto e vírgula do nome", () => {
+    expect(linhas[1]).toContain('Conta;"(10) EMPRESA; TESTE";10;100');
+    expect(linhas[1]).toContain(";1308,00;");
+    expect(linhas[1]).toContain(";Anual;");
+    expect(linhas[1]).toContain(";4,64;");
+  });
+
+  it("o que não foi pago aparece como aguardando, sem comissão", () => {
+    expect(linhas.some((l) => l.startsWith("Aguardando pagamento;;11;101"))).toBe(true);
+  });
+
+  it("o total e a divisão ficam no fim", () => {
+    expect(linhas.find((l) => l.startsWith("Total;"))).toContain(";4,64;");
+    expect(linhas.find((l) => l.startsWith("Pedro;"))).toContain(";2,32;");
+    expect(linhas.find((l) => l.startsWith("Laércio;"))).toContain(";2,32;");
+  });
+
+  it("o arquivo leva o mês no nome", () => {
+    expect(nomeDaPlanilhaDaComissao("2026-12")).toBe("comissao-de-renovacao-2026-12.csv");
+  });
+});

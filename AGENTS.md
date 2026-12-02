@@ -2720,6 +2720,57 @@ usuário).
     Laércio exigiria o id de usuário do Google de cada um, que não temos.
   - **Nasce DESLIGADO**, e ligar exige o endereço cadastrado.
 
+#### Comissão de renovação (02/12/2026)
+
+Quarto item da lista da Duda: *"laércio vai te enviar as regras do cálculo p serem
+incluídas no dash"*. Aba **Comissão** em `/renovacoes`, planilha em
+`/api/renovacoes/comissao?mes=AAAA-MM` e `ver_comissao_de_renovacao` no MCP — a MESMA
+apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
+
+- **As regras são do Laércio** (prints de 01 e 02/12/2026): base = valor renovado menos o
+  valor de antes do lote, **por mês** (`diferencaMensal`: anual ÷ 12, semestral ÷ 6);
+  **teto de R$ 500 por CONTRATO** (R$ 1.000 na unidade da One); só conta o que foi
+  **pago, no mês do pagamento** — inadimplência, churn e negativado não descontam, só
+  não somam; **levas de M−3 a M+1** (a atrasada e a adiantada); **50% Pedro, 50%
+  Laércio** (a última pessoa fica com o centavo ímpar).
+- **Só Administrador vê** (aba, planilha e MCP): é quanto cada pessoa recebe. `papeis.ts`
+  diz isso.
+- **Nada vem do Conexa ao vivo.** Contratos e valor de antes são o retrato
+  (`RetratoDeRenovacao`); pagamentos são as cobranças que as notas fiscais já registram
+  (`CobrancaFiscal`, com venda e contrato de cada item); o nome é o da tarefa na
+  conferência de datas.
+- **"Pago" é a régua do fechamento no pagamento** (`pagouOCicloNovo`): a primeira cobrança
+  depois do lote com a venda DESTE contrato no valor reajustado. ⚠ **Com um centavo de
+  folga** (`TOLERANCIA_REAIS`): o Conexa gera a venda do ciclo novo arredondada
+  diferente do contrato (R$ 139,65 de venda para R$ 139,66 de contrato, medido em
+  02/12), e sem a folga esses pagamentos caíam em "conferir" como ciclo anterior — que
+  fica ~4% abaixo. ⚠ O fechamento no pagamento continua SEM essa folga (o padrão de
+  `pagouOCicloNovo` é meio centavo): nele o centavo faz a tarefa ficar em `pg pendente`
+  em silêncio. Mudar lá acorda o e-mail de "cliente renovado"; ficou para decisão.
+- **Reajuste do ciclo** (`reajusteDoCiclo`): até 120 dias antes e 60 depois da
+  fidelidade. Medido no retrato: os do ciclo caem de 7 a 68 dias antes; os do ano
+  passado, a 288 ou mais. Sem a régua, o contrato cujo lote ainda não veio carregaria o
+  reajuste do ano anterior e o primeiro pagamento guardado viraria renovação.
+- **Valor de antes:** o retrato congelado no lote; com o lote anterior ao retrato (a leva
+  de novembro/2026), calculado do percentual, como a aba da leva. ⚠ Sem a exigência de
+  a ida e volta fechar no centavo que a propagação tem: lá ela protege a comparação com
+  o valor escrito na tarefa; aqui só jogava contratos pagos para "conferir".
+- **Três listas além da que conta:** `conferir` (o cliente pagou no mês uma cobrança que
+  pode ser a renovação e não provou: fatura antiga, contratual sem venda ligada, ou falta
+  o valor de antes — uma pessoa decide), `aguardando` (reajustado sem o ciclo novo pago)
+  e a contagem dos pagos em outro mês. Contrato de R$ 0 não entra em nenhuma.
+- ⚠ **Novembro/2026 foi fechado à mão** (R$ 1.791,96 na planilha). O sistema dá
+  R$ 1.043,10 para o mesmo mês: o retrato só existe desde 10/11, `CobrancaFiscal` não
+  tem todo outubro, e a planilha conta o que esta régua manda conferir. A apuração
+  completa é de dezembro em diante; a tela diz isso.
+- ⏳ **Quatro critérios esperam o Laércio** (perguntas de 02/12), cada um numa função:
+  renovação paga ANTES do mês da leva entra no mês do pagamento ou no da leva
+  (`mesDaComissao`); fatura ANTIGA paga depois do lote conta ou espera a primeira no
+  valor novo (hoje espera, em `conferir`); troca de contrato (o novo não tem valor de
+  antes); e valor de antes com renegociação no ano (hoje, o da véspera do lote).
+- ⚠ **A One não aparece**: a unidade dela é invisível ao token do sistema (só 3 e 4).
+  Quando passar a ser lida, o id entra em `TETO_POR_UNIDADE` com R$ 1.000.
+
 ### Acompanhamento de contratos: a exceção que fala por cima do vendedor
 
 Integração `ACOMPANHAMENTO`, fora do registry como o NPS e a cobrança: sem

@@ -78,8 +78,16 @@ export function pagouOCicloNovo(entrada: {
   cobrancas: CobrancaPaga[];
   /** As vendas deste contrato e o valor de cada uma (`null` = não deu para ler). */
   vendasDoContrato: ReadonlyMap<number, number | null>;
+  /**
+   * Quanto abaixo do valor do contrato ainda "cobre", em reais. O padrão é
+   * meio centavo (igualdade). A comissão aceita UM centavo: o Conexa gera a
+   * venda do ciclo novo arredondada, e R$ 139,65 contra um contrato de
+   * R$ 139,66 é o ciclo novo, não o antigo (que fica ~4% abaixo).
+   */
+  tolerancia?: number;
 }): ResultadoDaConferencia {
   const { reajusteEm, valorDoContrato, cobrancas, vendasDoContrato } = entrada;
+  const tolerancia = entrada.tolerancia ?? 0.005;
 
   const doContrato = cobrancas.filter((c) => c.vendas.some((v) => vendasDoContrato.has(v)));
   if (!doContrato.length) {
@@ -99,7 +107,7 @@ export function pagouOCicloNovo(entrada: {
 
   // Ordem estável: a mais antiga primeira, porque é a do ciclo.
   const ordenadas = [...depoisDoLote].sort((a, b) => a.id - b.id);
-  const cobre = (v: number | null) => v !== null && v >= valorDoContrato - 0.005;
+  const cobre = (v: number | null) => v !== null && v >= valorDoContrato - tolerancia;
 
   /** A soma das vendas deste contrato na cobrança; `null` se alguma não tem valor legível. */
   const somaDasVendas = (c: CobrancaPaga) => {

@@ -52,6 +52,8 @@ export const PAPEIS: Record<UserRole, DescricaoDePapel> = {
       "Ver credenciais ou mexer em contas",
       "Ver a contagem de prazos perdidos por pessoa",
       "Ver quanto cada pessoa gasta da cota Claude dos OpenClaws",
+      // É quanto cada pessoa do financeiro recebe pelas renovações.
+      "Ver a comissão de renovação (aba Comissão de Renovações e a planilha dela)",
       // Vê, no cartão do saldo, SE o alerta está ligado — nunca os telefones.
       "Ver ou mudar quem recebe o alerta de saldo por WhatsApp",
       // A aba do aviso à equipe mostra só QUANTAS pessoas recebem.
@@ -75,6 +77,7 @@ export const PAPEIS: Record<UserRole, DescricaoDePapel> = {
       // agente diz ao cliente, no mesmo nível de mexer no prompt.
       "Criar, editar e apagar documentos de apoio e escolher quais agentes os recebem",
       "Definir o setor de cada agente",
+      "Ver a comissão de renovação do mês e baixar a planilha dela (aba Comissão de Renovações)",
       "Trocar o motor dos agentes entre OpenRouter e Claude MAX, na chave geral ou agente por agente",
       "Testar no playground",
       "Operar os agentes por um assistente de I.A. (MCP), com os limites deste papel",

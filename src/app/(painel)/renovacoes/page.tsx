@@ -1,10 +1,15 @@
 import { AlertTriangle, CalendarClock, ExternalLink } from "lucide-react";
 
+import { UserRole } from "@/generated/prisma/enums";
+import { alcancaPapel } from "@/lib/papeis";
+import { diaEmSaoPaulo } from "@/lib/tempo";
 import { formatarData } from "@/lib/utils";
 import { Abas, type Aba } from "@/components/abas";
 import { Filtros, type Campo } from "@/components/filtros";
 import { Badge, Card, EmptyState, PageHeader, Stat } from "@/components/ui";
 import { exigirSessao } from "@/server/auth-guard";
+import { mesesDaComissao } from "@/server/renovacao/comissao";
+import { lerComissao } from "@/server/renovacao/comissao-consulta";
 import { lerConferenciaDeDatas } from "@/server/renovacao/conferir-datas";
 import {
   lerLeva,
@@ -19,6 +24,7 @@ import {
   STATUS_RENOVACAO,
 } from "@/server/renovacao/regras";
 
+import { ComissaoDaRenovacao } from "./comissao";
 import { ConferenciaDeDatas } from "./conferencia";
 
 export const dynamic = "force-dynamic";
@@ -181,14 +187,25 @@ function Tabela({ linhas, hoje }: { linhas: LinhaDaRenovacao[]; hoje: string }) 
 export default async function RenovacoesPage({
   searchParams,
 }: {
-  searchParams: Promise<{ mes?: string; aba?: string }>;
+  searchParams: Promise<{ mes?: string; aba?: string; comissao?: string }>;
 }) {
-  await exigirSessao();
+  const sessao = await exigirSessao();
   const busca = await searchParams;
 
   const meses = mesesParaEscolher();
   const mes = busca.mes && meses.includes(busca.mes) ? busca.mes : levaPadrao();
-  const [leva, conferencia] = await Promise.all([lerLeva(mes), lerConferenciaDeDatas()]);
+
+  // A comissão é quanto cada pessoa recebe: só Administrador vê.
+  const veComissao = alcancaPapel(sessao.user.role, UserRole.ADMIN);
+  const mesesComissao = mesesDaComissao(diaEmSaoPaulo(new Date()));
+  const mesComissao =
+    busca.comissao && mesesComissao.includes(busca.comissao) ? busca.comissao : mesesComissao[0];
+
+  const [leva, conferencia, comissao] = await Promise.all([
+    lerLeva(mes),
+    lerConferenciaDeDatas(),
+    veComissao ? lerComissao(mesComissao) : Promise.resolve(null),
+  ]);
 
   const hoje = new Date().toISOString().slice(0, 10);
   const reajustados = leva.linhas.filter((l) => l.reajusteEm).length;
@@ -292,6 +309,21 @@ export default async function RenovacoesPage({
       conteudo: <ConferenciaDeDatas foto={conferencia} />,
     },
   ];
+  if (comissao) {
+    abas.push({
+      id: "comissao",
+      rotulo: "Comissão",
+      contador: comissao.linhas.length,
+      alerta: comissao.conferir.length > 0,
+      conteudo: (
+        <ComissaoDaRenovacao
+          apuracao={comissao}
+          meses={mesesComissao}
+          valores={{ mes: busca.mes }}
+        />
+      ),
+    });
+  }
 
   const campos: Campo[] = [
     {
@@ -346,7 +378,7 @@ export default async function RenovacoesPage({
         </Card>
       )}
 
-      <Filtros campos={campos} valores={{ mes }} />
+      <Filtros campos={campos} valores={{ mes, comissao: busca.comissao }} />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat rotulo="Contratos na leva" valor={leva.linhas.length} destaque />

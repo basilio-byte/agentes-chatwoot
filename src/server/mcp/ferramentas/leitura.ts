@@ -40,6 +40,8 @@ import {
   type SituacaoDaConferencia,
 } from "@/server/renovacao/conferencia";
 import { lerConferenciaDeDatas } from "@/server/renovacao/conferir-datas";
+import { mesesDaComissao } from "@/server/renovacao/comissao";
+import { lerComissao } from "@/server/renovacao/comissao-consulta";
 import { ultimasRodadasDoAcompanhamento } from "@/server/acompanhamento/conferir";
 import { lerConfigFollowup } from "@/server/followup-reserva/config";
 import { candidatosAoFollowup } from "@/server/followup-reserva/conferir";
@@ -1368,6 +1370,80 @@ const verConferenciaDeDatas = ferramenta({
 });
 
 /**
+ * A comissão de renovação do mês — a MESMA apuração da aba "Comissão" de
+ * `/renovacoes` e da planilha que ela baixa. Administrador, como a aba: é quanto
+ * cada pessoa recebe.
+ */
+const reaisDeCentavos = (c: number) => Math.round(c) / 100;
+
+const verComissaoDeRenovacao = ferramenta({
+  name: "ver_comissao_de_renovacao",
+  title: "Ver a comissão de renovação do mês",
+  description:
+    "A comissão do financeiro pelas renovações com reajuste PAGAS no mês pedido (padrão: o mês corrente), a mesma apuração da aba \"Comissão\" de /renovacoes. Regras do Laércio (02/12/2026): base = valor renovado menos o valor de antes do lote, POR MÊS (anual ÷ 12, semestral ÷ 6); teto de R$ 500 por contrato; só conta o que foi pago, no mês do pagamento; levas de M−3 a M+1; divisão 50% Pedro e 50% Laércio. \"Pago\" é a primeira cobrança depois do lote com a venda deste contrato no valor reajustado. `linhas` são os contratos que contam; `conferir`, pagamentos do mês que a regra não provou como a renovação (fatura antiga, cobrança sem venda ligada, sem valor de antes); `aguardando`, reajustados ainda sem o pagamento do ciclo novo. Valores em reais. Tudo vem do banco (retrato dos contratos e cobranças registradas pelas notas fiscais), não do Conexa ao vivo. Novembro/2026 foi fechado à mão e a unidade da One não é lida.",
+  papel: UserRole.ADMIN,
+  anotacoes: CONSULTA,
+  entrada: z.strictObject({
+    mes: z
+      .string()
+      .regex(/^\d{4}-\d{2}$/)
+      .optional()
+      .describe("Mês do pagamento, AAAA-MM. Padrão: o mês corrente. O primeiro apurado é 2026-11."),
+    limite: z.number().int().min(1).max(500).optional().describe("Padrão 200 por lista."),
+  }),
+  async executar({ mes, limite }) {
+    const meses = mesesDaComissao(diaEmSaoPaulo(new Date()));
+    if (mes && !meses.includes(mes)) {
+      return recusar(`Mês fora do que o sistema apura. Escolha um destes: ${meses.join(", ")}.`);
+    }
+    const apuracao = await lerComissao(mes ?? meses[0]);
+    const teto = limite ?? 200;
+    const pendente = (p: (typeof apuracao.conferir)[number]) => ({
+      cliente: p.clienteId,
+      nome: apuracao.nomes[p.contratoId] ?? null,
+      contrato: p.contratoId,
+      plano: p.plano,
+      leva: p.leva,
+      fidelidade: p.fidelidade,
+      valorRenovado: reaisDeCentavos(p.atualCentavos),
+      reajusteEm: p.reajusteEm,
+      motivo: p.motivo,
+    });
+    return responder({
+      mes: apuracao.mes,
+      levas: apuracao.levas,
+      contratosLidosEm: apuracao.lidoEm ? quando(apuracao.lidoEm) : null,
+      total: reaisDeCentavos(apuracao.totalCentavos),
+      divisao: apuracao.divisao.map((p) => ({ nome: p.nome, valor: reaisDeCentavos(p.centavos) })),
+      contratosQueContam: apuracao.linhas.length,
+      aConferir: apuracao.conferir.length,
+      aguardandoPagamento: apuracao.aguardando.length,
+      pagosEmOutroMes: apuracao.pagosEmOutroMes,
+      semReajusteDoCiclo: apuracao.semReajusteDoCiclo,
+      linhas: apuracao.linhas.slice(0, teto).map((l) => ({
+        cliente: l.clienteId,
+        nome: apuracao.nomes[l.contratoId] ?? null,
+        contrato: l.contratoId,
+        plano: l.plano,
+        leva: l.leva,
+        periodicidade: l.periodicidade,
+        valorAnterior: reaisDeCentavos(l.anteriorCentavos),
+        origemDoValorAnterior: l.origemDoAnterior,
+        valorRenovado: reaisDeCentavos(l.atualCentavos),
+        diferencaPorMes: reaisDeCentavos(l.diferencaCentavos),
+        comissao: reaisDeCentavos(l.comissaoCentavos),
+        tetoAplicado: l.tetoAplicado || undefined,
+        cobranca: l.cobrancaId,
+        pagaEm: l.pagaEm,
+        unidade: l.empresaId,
+      })),
+      conferir: apuracao.conferir.slice(0, teto).map(pendente),
+      aguardando: apuracao.aguardando.slice(0, teto).map(pendente),
+    });
+  },
+});
+
+/**
  * O acompanhamento de contratos visto de fora: o que cada rodada fez e, quando
  * não falou com o cliente, por quê.
  *
@@ -1868,6 +1944,7 @@ export const FERRAMENTAS_DE_LEITURA: FerramentaMcp[] = [
   listarLacunasDosAgentes,
   verLevaDeRenovacao,
   verConferenciaDeDatas,
+  verComissaoDeRenovacao,
   verAcompanhamentoDeContratos,
   verReconferenciaDeContratos,
   verPesquisasDeSatisfacao,
