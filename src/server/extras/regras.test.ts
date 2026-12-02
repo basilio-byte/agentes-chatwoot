@@ -167,6 +167,25 @@ describe("leitura do pedido", () => {
       false,
     );
   });
+
+  it("apelido: casa por dois sobrenomes quando o primeiro nome não está na lista", () => {
+    const lista = ["Reginaldo Teste Costa Pereira", "Maria Exemplo"];
+    expect(
+      prestadorDoPedido(tarefa({ criador: { id: 9, nome: "Regis Teste Costa Pereira" }, nome: "Extra noite" }), lista),
+    ).toEqual({ nome: "Reginaldo Teste Costa Pereira", naLista: true });
+  });
+
+  it("um sobrenome só, ou só conectivos, não casa", () => {
+    const lista = ["Reginaldo da Silva"];
+    const pedido = tarefa({ criador: { id: 9, nome: "Fulano da Silva" }, nome: "Extra noite" });
+    expect(prestadorDoPedido(pedido, lista).naLista).toBe(false);
+  });
+
+  it("dois da lista com os mesmos dois sobrenomes: não escolhe", () => {
+    const lista = ["Ana Costa Pereira", "Bia Costa Pereira"];
+    const pedido = tarefa({ criador: { id: 9, nome: "Cris Costa Pereira" }, nome: "Extra noite" });
+    expect(prestadorDoPedido(pedido, lista).naLista).toBe(false);
+  });
 });
 
 describe("o dia e a tabela", () => {

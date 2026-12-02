@@ -197,6 +197,17 @@ describe("rodada dos extras", () => {
     expect(pedidos.get("caro")?.situacao).toBe("pre_verificado");
   });
 
+  it("mudar a lista de quem faz extra reconfere os pedidos já vistos", async () => {
+    await rodar();
+    expect(pedidos.get("bom")?.situacao).toBe("pre_verificado");
+    config = { enabled: true, config: { modo: "sombra", prestadores: ["Ciclano Teste"] } };
+    reiniciarRelogioDosExtras();
+    const r = await rodar();
+    expect(r.conferidas).toBe(2);
+    // "Fulano Teste" não está na lista nova: o pedido dele vai para conferência.
+    expect(pedidos.get("bom")?.situacao).toBe("conferir");
+  });
+
   it("leitura do Conexa que falha não vira conclusão", async () => {
     conexaFalha = true;
     const r = await rodar();

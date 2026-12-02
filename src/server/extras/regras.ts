@@ -229,6 +229,12 @@ export function lerTurno(texto: string): { turno: Turno | null; inicio: number |
  * primeiro nome aparece no pedido (no criador, no título ou na observação) —
  * e, se dois da lista têm o mesmo primeiro nome, também o sobrenome. Sem a
  * lista, o criador da tarefa ou, no envio anônimo, o começo do título.
+ *
+ * ⚠ **Apelido: casa também por DOIS sobrenomes.** Na lista do Pedro
+ * (02/12/2026) a pessoa é "Reginaldo Willey Costa Pereira", e no ClickUp ela
+ * pede como "Regis Willey Costa Pereira" (12 pedidos): só pelo primeiro nome,
+ * todos iriam para conferência por "não estar na lista". Um sobrenome só não
+ * basta ("Silva" é de muita gente), e a pessoa tem de ser a única da lista assim.
  */
 export function prestadorDoPedido(
   tarefa: TarefaDoPedido,
@@ -245,13 +251,30 @@ export function prestadorDoPedido(
         return p.length > 0 && ditas.has(p[0]);
       });
       const exatos = candidatos.filter((nome) => palavras(nome).slice(1).some((p) => ditas.has(p)));
-      const escolhido = exatos.length === 1 ? exatos[0] : candidatos.length === 1 ? candidatos[0] : null;
+      const porSobrenome = candidatos.length
+        ? []
+        : lista.filter((nome) => new Set(sobrenomes(nome).filter((p) => ditas.has(p))).size >= 2);
+      const escolhido =
+        exatos.length === 1
+          ? exatos[0]
+          : candidatos.length === 1
+            ? candidatos[0]
+            : porSobrenome.length === 1
+              ? porSobrenome[0]
+              : null;
       if (escolhido) return { nome: escolhido, naLista: true };
     }
     return { nome: doCriador ?? comecoDoTitulo(tarefa.nome), naLista: false };
   }
 
   return { nome: doCriador ?? comecoDoTitulo(tarefa.nome), naLista: null };
+}
+
+/** Os sobrenomes de um nome da lista, sem "da", "de", "dos"… */
+function sobrenomes(nome: string) {
+  return palavras(nome)
+    .slice(1)
+    .filter((p) => !["da", "de", "do", "das", "dos"].includes(p));
 }
 
 function comecoDoTitulo(nome: string): string | null {

@@ -162,6 +162,27 @@ export function assinaturaDaTarefa(t: TarefaDoPedido): string {
     .slice(0, 32);
 }
 
+/**
+ * As regras da tela que mudam a conclusão: a lista de quem faz extra, os
+ * feriados e os produtos de taxa. Entram na assinatura de cada pedido, então
+ * mudar a configuração reconfere os pedidos já vistos — senão a lista nova só
+ * valeria para os pedidos novos, e no modo ligado o pedido antigo ainda em
+ * "solicitado" ganharia a etiqueta pela conclusão de antes.
+ */
+export function versaoDasRegras(config: Pick<ExtrasConfig, "prestadores" | "feriadosLocais" | "produtosDeTaxa">) {
+  const ordenado = (xs: (string | number)[]) => [...xs].map(String).sort();
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        ordenado(config.prestadores.map((p) => p.trim().toLowerCase())),
+        ordenado(config.feriadosLocais.map((f) => f.trim().toLowerCase())),
+        ordenado(config.produtosDeTaxa),
+      ]),
+    )
+    .digest("hex")
+    .slice(0, 12);
+}
+
 /** A conclusão que vai para a tarefa: mudou, comenta de novo. */
 export function chaveDaConclusao(c: Conferencia): string {
   return createHash("sha256")
@@ -214,9 +235,10 @@ async function rodar(agora: Date, config: ExtrasConfig, pausa: number): Promise<
     falhas: [],
   };
   const lidosDoConexa = new Map<string, { reservas: ReservaDoDia[]; taxas: TaxaDoDia[] }>();
+  const regras = versaoDasRegras(config);
 
   for (const tarefa of tarefas) {
-    const assinatura = assinaturaDaTarefa(tarefa);
+    const assinatura = `${assinaturaDaTarefa(tarefa)}:${regras}`;
     const antes = existentes.get(tarefa.id);
 
     // 2. Fora do escopo: registra o motivo, sem Conexa.

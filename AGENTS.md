@@ -2196,7 +2196,12 @@ conferia tudo à mão. Regras puras e testadas em `extras/regras.ts` e
   turno; o valor pela tabela do dia (1 ou 2 turnos de R$ 65 no sábado e à noite,
   de R$ 85 no domingo e no feriado); extra de manhã ou tarde em dia útil (é
   horário da equipe); o mesmo prestador pedindo o mesmo dia e turno duas vezes;
-  e quem fez estar na lista de prestadores (vazia, ninguém é recusado).
+  e quem fez estar na lista de prestadores (vazia, ninguém é recusado). ⚠ A
+  pessoa casa pelo primeiro nome ou, se ele não aparece, por DOIS sobrenomes
+  (`prestadorDoPedido`): na lista do Pedro (02/12/2026) está "Reginaldo Willey
+  Costa Pereira", e no ClickUp ele pede como "Regis…" — 12 pedidos iriam para
+  conferência por "não estar na lista". Só nomes na tela: o CPF que veio na lista
+  não é guardado.
 - **As respostas do Pedro**, uma a uma: (1) a etiqueta `pré verificado` vai SÓ
   no pedido que passou em tudo; (2) **taxa não lançada ao cliente NÃO bloqueia**
   — vira aviso "para investigar", que não muda a situação; (3) todo feriado paga
@@ -2216,15 +2221,20 @@ conferia tudo à mão. Regras puras e testadas em `extras/regras.ts` e
   `incluirSubtarefas` existe por isso, e o teste do cliente o trava.
 - **Feriados**: os nacionais são do código (com a Sexta-feira Santa pela
   Páscoa); os de Natal e do RN ficam na tela (`dd/mm`, `dd/mm/aaaa`, "carnaval",
-  "corpus christi"). ⚠ Os padrões (06/01, 03/10, 21/11) foram montados por nós:
-  quem confirma é o financeiro.
+  "corpus christi"). ⚠ Os padrões (06/01, 03/10, 21/11) foram montados por nós;
+  o Pedro respondeu "todo feriado entra na verificação" (02/12/2026), e em
+  produção a lista ganhou Carnaval e Corpus Christi.
 - ⚠ **Leitura do Conexa que falha não vira conclusão**: o pedido fica sem linha e
   volta na rodada seguinte. Senão uma queda do Conexa mandaria tudo para
   conferência. O Conexa limita a 60 idas por minuto e os agentes dividem o
   limite: no máximo 12 pares cliente + dia por rodada, com pausa entre as idas.
 - **Sem mudança na tarefa, não relê o Conexa** (`assinaturaDaTarefa`). O que está
   em conferência, ou com aviso, e tem até 14 dias, é reconferido a cada 3 h — a
-  taxa pode ser lançada depois do pedido.
+  taxa pode ser lançada depois do pedido. ⚠ **Mudar a lista, os feriados ou os
+  produtos de taxa reconfere TODOS os pedidos já vistos** (`versaoDasRegras` entra
+  na assinatura): sem isso a lista nova só valia para pedido novo, e no modo ligado
+  o pedido antigo ainda em "solicitado" ganharia a etiqueta pela conclusão de antes.
+  Custa uma releitura do Conexa, espalhada pelas rodadas (12 pares por rodada).
 - **Nasce DESLIGADA e, ligada, em SOMBRA**: confere e grava em `PedidoDeExtra`
   sem escrever no ClickUp. É a "uma semana em teste" do estudo, e a primeira
   rodada levanta os últimos 60 dias. `ligado` põe a etiqueta e comenta (provas,
