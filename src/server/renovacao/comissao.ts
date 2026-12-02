@@ -68,15 +68,6 @@ export const PRIMEIRO_MES = "2026-11";
 export const DIAS_ANTES_DA_FIDELIDADE = 120;
 export const DIAS_DEPOIS_DA_FIDELIDADE = 60;
 
-/**
- * A venda do ciclo novo pode vir UM centavo abaixo do valor do contrato: o
- * Conexa arredonda diferente nos dois (medido em 02/12/2026: R$ 139,65 de venda
- * para um contrato de R$ 139,66, e R$ 143,27 para R$ 143,28). Sem a folga,
- * esses pagamentos iam para "conferir" como se fossem do ciclo anterior — que
- * fica uns 4% abaixo, longe de um centavo.
- */
-export const TOLERANCIA_REAIS = 0.015;
-
 export type ContratoDaComissao = {
   contratoId: number;
   clienteId: number;
@@ -307,7 +298,6 @@ export function pagamentoDoCiclo(c: ContratoDaComissao, cobrancas: CobrancaDaCom
     valorDoContrato: c.valorAtualCentavos / 100,
     cobrancas: pagas,
     vendasDoContrato,
-    tolerancia: TOLERANCIA_REAIS,
   });
 }
 

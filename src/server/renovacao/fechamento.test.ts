@@ -146,6 +146,17 @@ describe("pagouOCicloNovo", () => {
     expect(r).toMatchObject({ pagou: true, evidencia: { cobrancaId: 31571 } });
   });
 
+  it("⚠ (02/12/2026) a venda UM centavo abaixo do contrato é o ciclo novo: o Conexa arredonda diferente", () => {
+    // 139,65 de venda para um contrato de 139,66 deixava a tarefa em `pg pendente` em silêncio.
+    const r = confere([cobranca({ valorPago: 139.65 })], { valor: 139.66, vendas: [[88552, 139.65]] });
+    expect(r).toMatchObject({ pagou: true });
+  });
+
+  it("dois centavos abaixo já não cobre: a folga é de um centavo, não mais", () => {
+    const r = confere([cobranca({ valorPago: 139.64 })], { valor: 139.66, vendas: [[88552, 139.64]] });
+    expect(r).toMatchObject({ pagou: false });
+  });
+
   it("a data de pagamento igual à do reajuste vale (o lote e o pagamento no mesmo dia)", () => {
     expect(confere([cobranca({ pagaEm: REAJUSTE })]).pagou).toBe(true);
   });

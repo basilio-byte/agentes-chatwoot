@@ -36,6 +36,18 @@ export type ResultadoDaConferencia =
   | { pagou: true; evidencia: EvidenciaDePagamento }
   | { pagou: false; motivo: string };
 
+/**
+ * Quanto abaixo do valor do contrato ainda "cobre", em reais: UM centavo.
+ *
+ * O Conexa gera a venda do ciclo novo arredondada diferente do contrato (medido
+ * em 02/12/2026: R$ 139,65 de venda para um contrato de R$ 139,66, e R$ 143,27
+ * para R$ 143,28). Com meio centavo, que era a régua até então, esses clientes
+ * tinham pago e a tarefa ficava em `pg pendente` EM SILÊNCIO — "não pagou" não
+ * vira pendência na rodada. O ciclo anterior fica uns 4% abaixo (o reajuste),
+ * longe de um centavo: a folga não reabre o defeito do `(5051)`.
+ */
+export const FOLGA_DE_UM_CENTAVO = 0.015;
+
 function reais(n: number) {
   return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
@@ -78,16 +90,8 @@ export function pagouOCicloNovo(entrada: {
   cobrancas: CobrancaPaga[];
   /** As vendas deste contrato e o valor de cada uma (`null` = não deu para ler). */
   vendasDoContrato: ReadonlyMap<number, number | null>;
-  /**
-   * Quanto abaixo do valor do contrato ainda "cobre", em reais. O padrão é
-   * meio centavo (igualdade). A comissão aceita UM centavo: o Conexa gera a
-   * venda do ciclo novo arredondada, e R$ 139,65 contra um contrato de
-   * R$ 139,66 é o ciclo novo, não o antigo (que fica ~4% abaixo).
-   */
-  tolerancia?: number;
 }): ResultadoDaConferencia {
   const { reajusteEm, valorDoContrato, cobrancas, vendasDoContrato } = entrada;
-  const tolerancia = entrada.tolerancia ?? 0.005;
 
   const doContrato = cobrancas.filter((c) => c.vendas.some((v) => vendasDoContrato.has(v)));
   if (!doContrato.length) {
@@ -107,7 +111,7 @@ export function pagouOCicloNovo(entrada: {
 
   // Ordem estável: a mais antiga primeira, porque é a do ciclo.
   const ordenadas = [...depoisDoLote].sort((a, b) => a.id - b.id);
-  const cobre = (v: number | null) => v !== null && v >= valorDoContrato - tolerancia;
+  const cobre = (v: number | null) => v !== null && v >= valorDoContrato - FOLGA_DE_UM_CENTAVO;
 
   /** A soma das vendas deste contrato na cobrança; `null` se alguma não tem valor legível. */
   const somaDasVendas = (c: CobrancaPaga) => {

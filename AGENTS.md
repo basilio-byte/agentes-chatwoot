@@ -2741,12 +2741,13 @@ apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
   conferência de datas.
 - **"Pago" é a régua do fechamento no pagamento** (`pagouOCicloNovo`): a primeira cobrança
   depois do lote com a venda DESTE contrato no valor reajustado. ⚠ **Com um centavo de
-  folga** (`TOLERANCIA_REAIS`): o Conexa gera a venda do ciclo novo arredondada
-  diferente do contrato (R$ 139,65 de venda para R$ 139,66 de contrato, medido em
-  02/12), e sem a folga esses pagamentos caíam em "conferir" como ciclo anterior — que
-  fica ~4% abaixo. ⚠ O fechamento no pagamento continua SEM essa folga (o padrão de
-  `pagouOCicloNovo` é meio centavo): nele o centavo faz a tarefa ficar em `pg pendente`
-  em silêncio. Mudar lá acorda o e-mail de "cliente renovado"; ficou para decisão.
+  folga** (`FOLGA_DE_UM_CENTAVO`, em `fechamento.ts`, a mesma para os dois): o Conexa
+  gera a venda do ciclo novo arredondada diferente do contrato (R$ 139,65 de venda para
+  R$ 139,66 de contrato, medido em 02/12). Com meio centavo, a comissão mandava esses
+  pagamentos para "conferir" e o fechamento deixava a tarefa em `pg pendente` EM
+  SILÊNCIO. O ciclo anterior fica ~4% abaixo, então a folga não reabre o `(5051)`.
+  Decisão do usuário em 02/12, sabendo que a tarefa destravada vai a `ongoing` e o
+  cliente recebe o e-mail de "cliente renovado".
 - **Reajuste do ciclo** (`reajusteDoCiclo`): até 120 dias antes e 60 depois da
   fidelidade. Medido no retrato: os do ciclo caem de 7 a 68 dias antes; os do ano
   passado, a 288 ou mais. Sem a régua, o contrato cujo lote ainda não veio carregaria o
