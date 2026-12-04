@@ -2243,6 +2243,11 @@ conferia tudo à mão. Regras puras e testadas em `extras/regras.ts` e
   muda tira a etiqueta e comenta de novo.
   ⚠ **A etiqueta precisa existir no espaço do ClickUp antes de ligar** — a API só
   aplica etiqueta que já existe.
+  **Ligada (`ligado`) em 04/12/2026**, depois de quatro dias em sombra sem falha. ⚠ O
+  analista põe `verificado` com a tarefa AINDA em "solicitado" (o status só anda
+  depois, para aprovado e feito): na primeira rodada ligada, os três pedidos em
+  "solicitado" já tinham a etiqueta e nada foi escrito. É a trava funcionando, não
+  defeito: a rodada de 15 em 15 min chega antes do analista nos pedidos novos.
 - **O desfecho do dia SOMA as rodadas** (`WebhookEvent`, provider `EXTRAS`,
   `rodada:<dia>`), com o módulo puro da renovação (`resumo-do-dia.ts`): falha de
   ClickUp ou de Conexa aparece na tela e no MCP, não só no log.
