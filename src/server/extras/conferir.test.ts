@@ -20,6 +20,7 @@ type TarefaCrua = {
   url: string;
   creator: { id: number; username: string };
   campos: Record<string, string>;
+  parent?: string;
 };
 
 type Linha = Record<string, unknown> & { tarefaId: string };
@@ -115,7 +116,9 @@ vi.mock("@/server/integrations/conexa/sistema", () => ({
   }),
 }));
 
-const { conferirPedidosDeExtra, reiniciarRelogioDosExtras } = await import("./conferir");
+const { conferirPedidosDeExtra, reiniciarRelogioDosExtras, tarefaDoPedido, assinaturaDaTarefa, versaoDasRegras } =
+  await import("./conferir");
+const { lerConfigExtras } = await import("./config");
 
 function tarefa(id: string, campos: Record<string, string>, extra: Partial<TarefaCrua> = {}): TarefaCrua {
   return {
@@ -258,6 +261,45 @@ describe("rodada dos extras", () => {
     expect(resumo.rodadas).toBe(2);
     expect(resumo.conferidas).toBe(3);
     expect(resumo.preVerificadas).toBe(2);
+  });
+
+  describe("extra sem o ID CLIENTE (Pedro, 07/12/2026)", () => {
+    const agrupadora = () =>
+      tarefa("agrup", {}, { name: "EXTRAS - SEAHUB", text_content: "", creator: { id: 7, username: "Fulano Teste" } });
+    const semCliente = () =>
+      tarefa("semcliente", { "Data da Tarefa": "28/11/2026", "VALOR [FINANCEIRO]": "65" }, { name: "Extra - Fulano - noite", parent: "agrup" });
+
+    it("ligado: o pedido vai para conferência com comentário, sem etiqueta e sem ir ao Conexa; a agrupadora fica de fora", async () => {
+      config = { enabled: true, config: { modo: "ligado", prestadores: ["Fulano Teste", "Ciclano Teste"] } };
+      // A obra é de quem não faz extra (a do formulário de manutenção).
+      tarefas[1].creator = { id: 9, username: "Beltrano Obra" };
+      tarefas.push(agrupadora(), semCliente());
+      const r = await rodar();
+      expect(pedidos.get("semcliente")?.situacao).toBe("conferir");
+      expect((pedidos.get("semcliente")?.problemas as string[]).join(" ")).toContain("ID CLIENTE está vazio");
+      expect(pedidos.get("agrup")?.situacao).toBe("fora");
+      expect(escritas).toContain("comentário semcliente");
+      expect(escritas).not.toContain("tag+ semcliente pré verificado");
+      // Só os dois pedidos com cliente foram ao Conexa (reservas + vendas de cada).
+      expect(idasAoConexa).toBe(4);
+      expect(r.foraDoEscopo).toBe(2);
+    });
+
+    it("o que a regra de antes deixou 'fora' é conferido de novo, sem a tarefa ter mudado", async () => {
+      config = { enabled: true, config: { modo: "sombra", prestadores: ["Fulano Teste"] } };
+      tarefas = [semCliente()];
+      const regras = versaoDasRegras(lerConfigExtras(config.config));
+      pedidos.set("semcliente", {
+        tarefaId: "semcliente",
+        situacao: "fora",
+        motivoFora: "sem cliente informado (obra, DL, benefício ou compra)",
+        assinatura: `${assinaturaDaTarefa(tarefaDoPedido(tarefas[0] as never))}:${regras}`,
+        aplicadoChave: null,
+      });
+      const r = await rodar();
+      expect(r.conferidas).toBe(1);
+      expect(pedidos.get("semcliente")?.situacao).toBe("conferir");
+    });
   });
 
   it("desligada não abre nada", async () => {

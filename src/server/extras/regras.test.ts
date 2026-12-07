@@ -105,6 +105,99 @@ describe("escopo: obra, comissão, DL e evento interno ficam de fora (resposta 5
   });
 });
 
+describe("extra sem o ID CLIENTE não fica calado (Pedro, 07/12/2026)", () => {
+  const LISTA = ["Italo Goncalves da Silva", "Regis Willey Costa Pereira", "Arthur George Silva Bezerra"];
+  const semCliente = (sobre: Partial<TarefaDoPedido> = {}, campos: Record<string, string> = {}) =>
+    tarefa(sobre, { [CAMPOS.cliente]: "", ...campos });
+
+  it("extra de quem está na lista, sem o cliente: fica DENTRO, para a conferência dizer o que faltou", () => {
+    // Os 4 do Ítalo em novembro: "Extra - ÍTALO GONÇALVES - …", criados por ele.
+    const italo = semCliente({ nome: "EXTRA - ÍTALO GONÇALVES - NOITE", criador: { id: 9, nome: "Italo Goncalves" } });
+    expect(foraDoEscopo(italo, LISTA)).toBeNull();
+  });
+
+  it("o teste da Duda: criado por outra pessoa, título só com o apelido, a Data da Tarefa preenchida", () => {
+    const teste = semCliente(
+      { nome: "Regis", texto: "", criador: { id: 5, nome: "Maria Eduarda De Medeiros Oliveira" } },
+      { [CAMPOS.data]: "03/12/2026 18h as 22h" },
+    );
+    expect(foraDoEscopo(teste, LISTA)).toBeNull();
+    expect(lerPedido(teste, LISTA).prestador).toBe("Regis Willey Costa Pereira");
+  });
+
+  it("sem a lista de prestadores não há como saber: continua de fora, como sempre", () => {
+    const italo = semCliente({ nome: "EXTRA - ÍTALO GONÇALVES - NOITE", criador: { id: 9, nome: "Italo Goncalves" } });
+    expect(foraDoEscopo(italo, [])).toContain("sem cliente");
+  });
+
+  it("sem sinal de extra (bônus, reembolso, diferença salarial com o nome de quem faz extra): de fora", () => {
+    const bonus = semCliente(
+      { nome: "bonus trimestral arthur e regis - salas privativas", texto: "300 reais para cada", criador: { id: 5, nome: "Maria Eduarda" } },
+      { [CAMPOS.data]: "" },
+    );
+    expect(foraDoEscopo(bonus, LISTA)).toContain("sem cliente");
+  });
+
+  it("a agrupadora ('Extras - Arthur', com as subtarefas) fica de fora: os pedidos são as subtarefas", () => {
+    const agrupadora = semCliente(
+      { nome: "Extras - Arthur", texto: "", criador: { id: 3, nome: "Laercio Melo" }, temSubtarefas: true },
+      { [CAMPOS.data]: "" },
+    );
+    expect(foraDoEscopo(agrupadora, LISTA)).toContain("sem cliente");
+    // A mesma tarefa sem subtarefas seria um pedido do Arthur.
+    expect(foraDoEscopo({ ...agrupadora, temSubtarefas: false }, LISTA)).toBeNull();
+  });
+
+  it("extra de quem NÃO está na lista (obra, manutenção): de fora", () => {
+    const obra = semCliente({ nome: "Fabricio Silva", texto: "extra pintura do corredor", criador: { id: -1, nome: "ClickBot" } });
+    expect(foraDoEscopo(obra, LISTA)).toContain("sem cliente");
+  });
+
+  it("benefício e despesa continuam de fora, mesmo com a palavra extra", () => {
+    const beneficio = semCliente({ nome: "Extra benefício Italo", criador: { id: 9, nome: "Italo Goncalves" } });
+    expect(foraDoEscopo(beneficio, LISTA)).not.toBeNull();
+    const despesa = semCliente(
+      { nome: "Extra Italo", criador: { id: 9, nome: "Italo Goncalves" } },
+      { [CAMPOS.categoriaDeDespesa]: "Marketing" },
+    );
+    expect(foraDoEscopo(despesa, LISTA)).toContain("despesa");
+  });
+
+  it("a conferência diz que o ID CLIENTE está vazio e aponta a repetição, sem ir atrás de reserva", () => {
+    const original: OutroPedido = {
+      tarefaId: "t0",
+      url: "https://app.clickup.com/t/t0",
+      criadaEm: new Date(CRIADA.getTime() - 3 * 86_400_000),
+      prestador: "Regis Willey Costa Pereira",
+      turno: "noite",
+      clienteId: 685,
+      valor: 65,
+    };
+    // Como o formulário escreve a observação: o horário vem no texto.
+    const teste = semCliente(
+      {
+        nome: "Regis",
+        texto: "Extra feito no seahub seaway\nQuando ocorreu a tarefa?: 28/11/2026 18h as 22h",
+        criador: { id: 5, nome: "Maria Eduarda De Medeiros Oliveira" },
+      },
+      { [CAMPOS.data]: "28/11/2026 18h as 22h", [CAMPOS.valor]: "" },
+    );
+    const c = conferirPedido({ pedido: lerPedido(teste, LISTA), reservas: [], taxas: [], outros: [original], feriadosLocais: [] });
+    expect(c.situacao).toBe("conferir");
+    const texto = c.problemas.join(" | ");
+    expect(texto).toContain("ID CLIENTE está vazio");
+    expect(texto).toContain("valor do extra não está preenchido");
+    expect(texto).toContain("pedido repetido");
+    expect(texto).toContain("t/t0");
+    expect(texto).not.toContain("não achei reserva");
+  });
+
+  it("ID CLIENTE preenchido e ilegível continua com a mensagem de leitura", () => {
+    const p = lerPedido(tarefa({}, { [CAMPOS.cliente]: "cliente novo" }), []);
+    expect(p.problemasDeLeitura.join(" ")).toContain("não deu para ler o número do cliente");
+  });
+});
+
 describe("leitura do pedido", () => {
   it("o cliente: número puro, entre parênteses, parêntese quebrado ou pelo link", () => {
     expect(lerCliente("4321", null)).toBe(4321);

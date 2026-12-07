@@ -21,6 +21,9 @@ import { feriadoEm } from "./feriados";
  * 4. A lista de quem pode fazer extra vem dele (`config.prestadores`); vazia,
  *    ninguém é recusado por não estar nela.
  * 5. Obra, comissão e DL ficam de fora (`foraDoEscopo`).
+ *
+ * E uma de 07/12/2026: pedido de extra que veio SEM o ID CLIENTE não fica mais
+ * calado — vai para conferência dizendo o que faltou (`extraSemCliente`).
  */
 
 export type Turno = "manha" | "tarde" | "noite";
@@ -44,6 +47,11 @@ export type TarefaDoPedido = {
   criador: { id: number | null; nome: string | null };
   /** Nome do campo → valor legível (lista já traduzida para o nome da opção). */
   campos: Record<string, string>;
+  /**
+   * Tarefa agrupadora ("EXTRAS - SEBRAE", "Extras - Arthur"): os pedidos são as
+   * subtarefas dela. Quem lê a lista inteira é que sabe (pelo `parent` delas).
+   */
+  temSubtarefas?: boolean;
 };
 
 export const CAMPOS = {
@@ -90,10 +98,15 @@ function palavras(texto: string): string[] {
  * compras chegam ali também. O pedido de extra é o que tem o cliente do Conexa;
  * o que não tem, ou é despesa, ou é do Time Seahub (cliente 190: evento
  * interno, comissão), fica de fora — resposta 5 do Pedro.
+ *
+ * ⚠ A exceção é o extra de quem está na lista que veio sem o cliente
+ * (`extraSemCliente`): fica DENTRO, e a conferência diz que falta o ID CLIENTE.
  */
-export function foraDoEscopo(tarefa: TarefaDoPedido): string | null {
+export function foraDoEscopo(tarefa: TarefaDoPedido, prestadores: string[] = []): string | null {
   const cliente = (tarefa.campos[CAMPOS.cliente] ?? "").trim();
-  if (!cliente) return "sem cliente informado (obra, DL, benefício ou compra)";
+  if (!cliente && !extraSemCliente(tarefa, prestadores)) {
+    return "sem cliente informado (obra, DL, benefício ou compra)";
+  }
   if (tarefa.campos[CAMPOS.categoriaDeDespesa]) {
     return `despesa (${tarefa.campos[CAMPOS.categoriaDeDespesa]})`;
   }
@@ -103,6 +116,33 @@ export function foraDoEscopo(tarefa: TarefaDoPedido): string | null {
     return "evento interno da Seahub (cliente 190), sem taxa de cliente";
   }
   return null;
+}
+
+/**
+ * Pedido de extra que veio SEM o ID CLIENTE. Pedido do Pedro (07/12/2026): em
+ * vez de ficar calado como obra ou DL, ele vai para conferência dizendo que
+ * faltou o cliente. Em novembro, 4 extras do Ítalo chegaram assim e ninguém
+ * disse nada; e o teste da Duda (cópia de um pedido já feito) ficou em branco.
+ *
+ * ⚠ A lista do financeiro tem de TUDO sem cliente: obra, benefício, bônus,
+ * reembolso, diferença salarial — várias com o nome de quem também faz extra
+ * ("bonus trimestral arthur e regis"). Por isso precisa das duas coisas:
+ * - **um sinal de extra**: a palavra "extra" no título ou na observação, ou a
+ *   "Data da Tarefa" (campo do formulário de extras) preenchida;
+ * - **quem fez está na lista de prestadores** (sem a lista, não há como saber,
+ *   e fica como sempre foi: de fora).
+ * E nunca a agrupadora ("Extras - Arthur", 13 subtarefas): os pedidos são as
+ * subtarefas. Despesa, comissão, DL e benefício continuam de fora mesmo assim.
+ * O erro que sobra é para o lado barato: um pedido de quem está na lista com a
+ * Data da Tarefa e que não era extra ganha um comentário a mais, sem etiqueta.
+ */
+export function extraSemCliente(tarefa: TarefaDoPedido, prestadores: string[]): boolean {
+  if (prestadores.length === 0 || tarefa.temSubtarefas) return false;
+  const sinal =
+    /\bextras?\b/.test(semAcento(`${tarefa.nome} ${tarefa.texto}`)) ||
+    (tarefa.campos[CAMPOS.data] ?? "").trim() !== "";
+  if (!sinal) return false;
+  return prestadorDoPedido(tarefa, prestadores).naLista === true;
 }
 
 // ─── Leitura do pedido ─────────────────────────────────────────────────────
@@ -337,9 +377,14 @@ export function lerPedido(tarefa: TarefaDoPedido, prestadores: string[]): Pedido
   const { data, problema } = dataDoPedido(tarefa);
   if (problema) problemasDeLeitura.push(problema);
 
-  const clienteId = lerCliente(tarefa.campos[CAMPOS.cliente] ?? "", tarefa.campos[CAMPOS.linkConexa] ?? null);
+  const brutoDoCliente = tarefa.campos[CAMPOS.cliente] ?? "";
+  const clienteId = lerCliente(brutoDoCliente, tarefa.campos[CAMPOS.linkConexa] ?? null);
   if (clienteId === null) {
-    problemasDeLeitura.push("não deu para ler o número do cliente no campo ID CLIENTE");
+    problemasDeLeitura.push(
+      brutoDoCliente.trim()
+        ? "não deu para ler o número do cliente no campo ID CLIENTE"
+        : "o campo ID CLIENTE está vazio: sem o cliente não dá para conferir a reserva nem a taxa",
+    );
   }
 
   const valor = lerValor(tarefa.campos[CAMPOS.valor]);
@@ -438,9 +483,12 @@ export function conferirPedido(args: {
   const avisos: string[] = [];
   const provas: string[] = [];
 
-  if (pedido.data === null || pedido.clienteId === null) {
+  if (pedido.data === null) {
     return { situacao: "conferir", problemas, avisos, provas };
   }
+  // ⚠ Sem o cliente, o que NÃO depende dele continua sendo conferido (lista,
+  // repetição, tabela, horário da equipe): o pedido sem ID CLIENTE que repete
+  // outro precisa dizer as duas coisas. Reserva e taxa ficam para depois.
 
   if (pedido.naLista === false) {
     problemas.push(`${pedido.prestador ?? "quem fez"} não está na lista de quem pode fazer extra`);
@@ -479,6 +527,12 @@ export function conferirPedido(args: {
   if (dia.tipo === "util" && pedido.turno && pedido.turno !== "noite" && !(pedido.fim !== null && pedido.fim > 18)) {
     problemas.push(`extra de ${ROTULO_DO_TURNO[pedido.turno]} num dia útil, que é horário da equipe`);
   }
+  if (!pedido.turno) avisos.push("o pedido não diz o turno (manhã, tarde ou noite)");
+
+  // Sem o cliente, para aqui: o problema de leitura já diz o que faltou.
+  if (pedido.clienteId === null) {
+    return { situacao: "conferir", problemas, avisos, provas };
+  }
 
   // A reserva do cliente naquele dia (e turno, quando dá para saber).
   const ativas = reservas.filter((r) => !STATUS_CANCELADOS.has((r.status ?? "").toLowerCase()));
@@ -505,7 +559,6 @@ export function conferirPedido(args: {
     const horario = r.inicio && r.fim ? `, ${horaCurta(horaEmSaoPaulo(r.inicio))}–${horaCurta(horaEmSaoPaulo(r.fim) || 24)}` : "";
     provas.push(`reserva #${r.id}${r.sala ? ` (${r.sala}${horario})` : horario}`);
   }
-  if (!pedido.turno) avisos.push("o pedido não diz o turno (manhã, tarde ou noite)");
 
   // A taxa do cliente no dia: lançada e cobrindo os pedidos.
   const taxasAtivas = taxas.filter((t) => !STATUS_CANCELADOS.has((t.status ?? "").toLowerCase()));

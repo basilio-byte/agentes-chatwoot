@@ -2251,6 +2251,23 @@ conferia tudo à mão. Regras puras e testadas em `extras/regras.ts` e
 - **O desfecho do dia SOMA as rodadas** (`WebhookEvent`, provider `EXTRAS`,
   `rodada:<dia>`), com o módulo puro da renovação (`resumo-do-dia.ts`): falha de
   ClickUp ou de Conexa aparece na tela e no MCP, não só no log.
+- ⚠ **Extra sem o ID CLIENTE não fica mais calado** (`extraSemCliente`, pedido do
+  Pedro em 07/12/2026). Até então todo pedido sem cliente era "fora do escopo",
+  junto com obra e DL: o teste da Duda (cópia de um pedido já pago, sem o cliente)
+  ficou em branco, e 4 extras reais do Ítalo em novembro também. Hoje, sem
+  cliente, fica DENTRO quando tem sinal de extra (a palavra "extra" ou a "Data da
+  Tarefa") E quem fez está na lista de prestadores; vai para conferência com
+  "o campo ID CLIENTE está vazio", e a conferência segue no que não depende do
+  cliente (lista, repetição, tabela, horário da equipe). Reserva e taxa não. ⚠ A
+  lista do financeiro tem bônus, reembolso e diferença salarial com o nome de
+  quem faz extra: sem o sinal, ficam de fora. E a agrupadora ("Extras - Arthur",
+  13 subtarefas) também, pelo `parent` das subtarefas lidas na mesma rodada. O
+  que ficou "fora" pela regra antiga é conferido de novo uma vez, sem a tarefa
+  mudar.
+- ⚠ **O nome da lista de prestadores é o que aparece nos pedidos, não o do
+  cadastro.** O Pedro mandou "Reginaldo Willey Costa Pereira" e no ClickUp ele é
+  "Regis Willey Costa Pereira": o título "Regis" sozinho (pedido criado por outra
+  pessoa) não casava, e a repetição do teste da Duda não seria apontada.
 - **Sem dado de cliente**: o pedido guarda o NÚMERO do cliente no Conexa, o nome
   de quem fez o extra (é da equipe) e o link da tarefa.
 

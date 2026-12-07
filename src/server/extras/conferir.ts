@@ -201,7 +201,7 @@ async function rodar(agora: Date, config: ExtrasConfig, pausa: number): Promise<
 
   // 1. As tarefas da lista nos últimos dias (todas: o que fica de fora também é registrado).
   const desde = agora.getTime() - config.diasParaTras * 86_400_000;
-  const tarefas: TarefaDoPedido[] = [];
+  const lidas: ClickUpTarefa[] = [];
   for (let page = 0; page < PAGINAS_MAXIMAS; page++) {
     const { tasks } = await clickup.cliente.listarTarefasDaLista(config.listaId, {
       page,
@@ -210,9 +210,12 @@ async function rodar(agora: Date, config: ExtrasConfig, pausa: number): Promise<
       // ⚠ Os extras do Sebrae e do Seahub são SUBTAREFAS de "EXTRAS - …".
       incluirSubtarefas: true,
     });
-    tarefas.push(...(tasks ?? []).map(tarefaDoPedido));
+    lidas.push(...(tasks ?? []));
     if ((tasks ?? []).length < 100) break;
   }
+  // As agrupadoras ("EXTRAS - SEBRAE") são o `parent` das subtarefas lidas junto.
+  const pais = new Set(lidas.map((t) => t.parent).filter((p): p is string => !!p));
+  const tarefas: TarefaDoPedido[] = lidas.map((t) => ({ ...tarefaDoPedido(t), temSubtarefas: pais.has(t.id) }));
   // Na ordem em que foram feitos: o repetido é sempre o que veio depois.
   tarefas.sort((a, b) => a.criadaEm.getTime() - b.criadaEm.getTime());
 
@@ -242,7 +245,7 @@ async function rodar(agora: Date, config: ExtrasConfig, pausa: number): Promise<
     const antes = existentes.get(tarefa.id);
 
     // 2. Fora do escopo: registra o motivo, sem Conexa.
-    const motivo = foraDoEscopo(tarefa);
+    const motivo = foraDoEscopo(tarefa, config.prestadores);
     if (motivo) {
       r.foraDoEscopo++;
       if (!antes || antes.assinatura !== assinatura || antes.situacao !== "fora") {
@@ -263,8 +266,11 @@ async function rodar(agora: Date, config: ExtrasConfig, pausa: number): Promise<
     const pendente =
       antes && antes.situacao !== "fora" && (antes.situacao === "conferir" || lista(antes.avisos).length > 0);
     const recente = tarefa.criadaEm.getTime() >= agora.getTime() - DIAS_PARA_RECONFERIR * 86_400_000;
+    // ⚠ O que estava "fora" e agora está dentro (o extra sem cliente, depois da
+    // regra de 07/12/2026) confere de novo, mesmo sem a tarefa ter mudado.
     const precisa =
       !antes ||
+      antes.situacao === "fora" ||
       antes.assinatura !== assinatura ||
       (pendente && recente && agora.getTime() - antes.conferidoEm.getTime() >= RECONFERIR_DEPOIS_MS);
     if (!precisa) {

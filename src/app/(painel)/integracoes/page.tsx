@@ -1610,6 +1610,10 @@ export default async function IntegracoesPage({
                       ficam de fora.
                     </li>
                     <li>
+                      Extra de quem está na lista que veio sem o ID CLIENTE vai para
+                      conferência, com o comentário dizendo que faltou o cliente.
+                    </li>
+                    <li>
                       Só mexe em tarefa “solicitado” que ainda não foi marcada como
                       “verificado”. Em sombra, não mexe em nada.
                     </li>
