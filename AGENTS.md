@@ -1958,20 +1958,27 @@ ser preenchidos"*. Módulos em `src/server/contato/` (regras puras e testadas em
     novo, e todo prompt que comparava o nome antigo quebrou na hora); "Forma de
     pagamento" (À vista / Parcelado) virou campo próprio; e "Fidelidade" (12/24 meses)
     entrou, com uma automação do ClickUp que a preenche pelo produto. O contrato de 24
-    meses agora é o PRODUTO "Endereço Fiscal Litoral - Bianual" (e Batial, Abissal,
-    Comércio), não mais a descrição "contrato de 24 meses".
+    meses agora é o PRODUTO "Endereço Fiscal Litoral - Bianual" (e Batial e Abissal),
+    não mais a descrição "contrato de 24 meses". ⚠ **Não existe Endereço de Comércio de
+    24 meses** ("Não tem", Diego, mesmo dia): "Endereço de Comércio - Bianual" na task é
+    produto errado.
     - `mesesDaVenda`: Fidelidade informada > produto "- Bianual" (24) > descrição >
       12. O sistema preenche Fidelidade vazia e a data de fim por ela.
-    - "Forma de pagamento" entrou em `EXIGIDOS`: só o cliente diz como paga, e o
-      sistema não a deduz. ⚠ **Em aberto com o Diego**: que valor vai nas opções
-      mensais (anual mensal e bianual). Até a resposta, o Everton deixa o campo vazio
-      nelas, e a venda cai no Backlog com o que falta, em vez de o contrato dizer um
-      palpite.
-    - ⚠ **Plano bianual no Conexa só existe na SEATECH** (229 Litoral, 230 Batial,
-      231 Abissal, mensais). SEAHUB e Comércio bianual não têm plano: o agente de
-      contratos registra a pendência em vez de usar o plano de 12 meses.
-    - FATURAMENTO "Bianual" (cobrar a cada 24 meses) não cabe no `conexa_criar_contrato`
-      (não há `biennial`): continua sendo pendência. Não confundir com o PRODUTO bianual.
+    - "Forma de pagamento" entrou em `EXIGIDOS`. Ela fica no ClickUp e no Conexa: o
+      contrato não a imprime. **FATURAMENTO Mensal é sempre "À vista"** (Diego: a
+      mensalidade não se parcela), e o sistema a preenche nesse caso
+      (`faturamentoMensal`); no Anual e no Bianual quem escolhe é o cliente (Pix à
+      vista ou 12x no cartão), e o sistema não deduz.
+    - **Planos bianuais no Conexa**: SEATECH 229 Litoral, 230 Batial, 231 Abissal; SEAHUB
+      606, 607 e 608 (criados pelo Diego em 08/12). Os ids moram no prompt do agente de
+      contratos, não no código.
+    - ⚠ **FATURAMENTO "Bianual" = os 24 meses pagos de uma vez**, só com produto
+      "- Bianual". O preço dos planos bianuais tem a chave `biennial` (229: R$ 96,90 por mês
+      ou R$ 2.325,60 bianual), e a equipe lança o contrato como "bienal" na tela; por
+      isso `conexa_criar_contrato` aceita `biennial`. ⚠ **A documentação da API não lista
+      `biennial` para contrato** (só monthly…yearly), e nenhum contrato bienal existia em
+      08/12: a primeira venda prova. Recusa da API é 4xx antes de aplicar, nada é criado.
+      Não confundir com o PRODUTO bianual pago todo mês (FATURAMENTO "Mensal", monthly).
 
 ### Limpeza dos campos do contato ao resolver a conversa
 

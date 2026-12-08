@@ -118,7 +118,7 @@ describe("mesesDaVenda", () => {
   ];
 
   it("a variante Bianual do produto é 24 meses; a comum, 12", () => {
-    for (const p of ["Endereço Fiscal Litoral - Bianual", "Endereço Fiscal Batial - Bianual", "Endereço de Comércio - Bianual"]) {
+    for (const p of ["Endereço Fiscal Litoral - Bianual", "Endereço Fiscal Batial - Bianual", "Endereço Fiscal Abissal - Bianual"]) {
       expect(mesesDaVenda(produto(p))).toBe(24);
     }
     expect(mesesDaVenda(produto("Endereço Fiscal Abissal"))).toBe(12);
@@ -164,8 +164,25 @@ describe("camposDoContratoParaPreencher", () => {
       { campo: "VENCIMENTO", valor: 26 },
       { campo: "Fidelidade", valor: "24 meses" },
       { campo: "DATA DE ENCERRAMENTO CONTRATO [BASE CLIENTES]", valor: "2028-10-25" },
+      { campo: "Forma de pagamento", valor: "À vista" },
       { campo: "✍️ Razão Social", valor: "EXEMPLO SERVICOS LTDA" },
     ]);
+  });
+
+  it("FATURAMENTO Mensal é sempre 'À vista'; no Anual e no Bianual o sistema não adivinha (Diego, 08/12/2026)", () => {
+    const com = (faturamento: string) =>
+      preencher({
+        campos: DO_AGENTE.map((c) => (c.campo === "FATURAMENTO" ? { ...c, valor: faturamento } : c)),
+      }).find((c) => c.campo === "Forma de pagamento")?.valor;
+    expect(com("Mensal")).toBe("À vista");
+    expect(com("Mensal (a cada mês)")).toBe("À vista");
+    expect(com("Anual")).toBeUndefined();
+    expect(com("Bianual")).toBeUndefined();
+  });
+
+  it("⚠ a Forma de pagamento que o agente escreveu fica, mesmo no Mensal", () => {
+    const r = preencher({ campos: [...DO_AGENTE, { campo: "Forma de pagamento", valor: "Parcelado" }] });
+    expect(r.some((c) => c.campo === "Forma de pagamento")).toBe(false);
   });
 
   it("⚠ só preenche o vazio: o que o agente mandou fica, mesmo com o nome do campo pela metade", () => {
@@ -182,6 +199,7 @@ describe("camposDoContratoParaPreencher", () => {
       "DATA INICIO CONTRATO",
       "Fidelidade",
       "DATA DE ENCERRAMENTO CONTRATO [BASE CLIENTES]",
+      "Forma de pagamento",
     ]);
   });
 
@@ -287,7 +305,6 @@ describe("faltamParaOContrato", () => {
 
   it("depois do que o sistema preenche, sobra o que só o cliente sabe", () => {
     expect(faltamParaOContrato({ campos: completa, camposDaLista: LISTA })).toEqual([
-      "Forma de pagamento",
       "RG / ID / RNE",
       "Endereço Sócio",
       "CPF",

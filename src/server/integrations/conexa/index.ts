@@ -645,9 +645,15 @@ export const conexaIntegration: IntegrationDefinition = {
       inputSchema: z.object({
         clienteId: z.number().int().positive(),
         planoId: z.number().int().positive(),
+        // "biennial" (os 24 meses pagos de uma vez) não está na documentação da
+        // API, mas é o nome que o próprio Conexa usa no preço dos planos bianuais
+        // (Diego, 08/12/2026: o bianual à vista é lançado como "bienal"). Se a API
+        // recusar, é 4xx antes de aplicar: nada é criado, e o agente registra.
         periodicidade: z
-          .enum(["monthly", "bimonthly", "quarterly", "semester", "yearly"])
-          .describe("Periodicidade do pagamento, conforme o plano."),
+          .enum(["monthly", "bimonthly", "quarterly", "semester", "yearly", "biennial"])
+          .describe(
+            "Periodicidade do pagamento, conforme o plano. biennial = os 24 meses de uma vez, só em plano que tenha preço bienal.",
+          ),
         inicio: z.string().describe("Data de início, formato AAAA-MM-DD."),
         diaDeVencimento: z
           .number()

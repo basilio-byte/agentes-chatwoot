@@ -169,9 +169,10 @@ const igual = (alvo: string) => (n: string) => n === alvo;
  * Empresa (o agente de contratos os exige para gerar o documento).
  *
  * Forma de pagamento (À vista / Parcelado) entrou em 08/12/2026, quando o Diego
- * separou o campo do FATURAMENTO: o contrato novo a imprime, e só o cliente diz
- * como vai pagar — o sistema não a deduz. A Fidelidade não entra aqui porque o
- * sistema a preenche sozinho (`mesesDaVenda`).
+ * separou o campo do FATURAMENTO. Ela fica no ClickUp e no Conexa (o contrato não
+ * a imprime). No FATURAMENTO Mensal o sistema a preenche ("À vista": a mensalidade
+ * não se parcela); no Anual e no Bianual só o cliente diz como vai pagar. A
+ * Fidelidade não entra aqui porque o sistema a preenche sozinho (`mesesDaVenda`).
  *
  * ⚠ Nenhum campo da lista está marcado como obrigatório na configuração do
  * ClickUp: a lista mora DENTRO da regra. Mudou a regra? Muda aqui, e só aqui.
@@ -208,6 +209,10 @@ export function cnpjDosCampos(campos: Campo[]): string | null {
 
 const temCnpj = (campos: Campo[]) => cnpjDosCampos(campos) !== null;
 
+/** FATURAMENTO "Mensal" — também o nome antigo, "Mensal (a cada mês)". */
+export const faturamentoMensal = (campos: Campo[]) =>
+  normalizar(texto(valorDe(campos, "FATURAMENTO"))).startsWith("mensal");
+
 /**
  * Campos do contrato que o sistema preenche sozinho, no nome que a lista usa.
  *
@@ -217,6 +222,8 @@ const temCnpj = (campos: Campo[]) => cnpjDosCampos(campos) !== null;
  *   data da contratação.
  * - Fidelidade e fim: a duração da venda (`mesesDaVenda`), e o fim é o início
  *   somado a ela.
+ * - Forma de pagamento: "À vista" quando o FATURAMENTO é Mensal (a mensalidade
+ *   não se parcela); nos outros, só o cliente sabe.
  * - Razão Social: a da Receita quando há CNPJ; sem CNPJ (pessoa física), o nome
  *   completo, regra do próprio aviso do ClickBot.
  */
@@ -257,6 +264,11 @@ export function camposDoContratoParaPreencher(args: {
   const meses = mesesDaVenda(campos, args.descricao);
   poe(igual("fidelidade"), `${meses} meses`);
   poe((n) => n.startsWith("data de encerramento contrato"), fimDoContrato(hoje, meses));
+
+  // Diego, 08/12/2026: a mensalidade não se parcela, então FATURAMENTO "Mensal"
+  // é sempre "À vista". No Anual e no Bianual quem escolhe é o cliente (Pix à
+  // vista ou 12x no cartão), e o sistema não adivinha.
+  poe(igual("forma de pagamento"), faturamentoMensal(campos) ? "À vista" : null);
 
   poe((n) => n.includes("razao social"), temCnpj(campos) ? args.razaoSocial : nome || null);
 
