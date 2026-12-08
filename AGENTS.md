@@ -1951,6 +1951,27 @@ ser preenchidos"*. Módulos em `src/server/contato/` (regras puras e testadas em
     DENTRO da regra. Se a regra mudar, muda em `EXIGIDOS`, e só ali.
   - **Consulta de CNPJ que falha nunca impede a task**: a razão social fica em
     branco e o retorno a cobra. Cada campo extra é validado sozinho.
+  - **Fidelidade, Forma de pagamento e o produto bianual (Diego, 08/12/2026).** Os
+    contratos de Endereço Fiscal foram refeitos e três campos mudaram no ClickUp:
+    FATURAMENTO passou de "Mensal (a cada mês)"/"Anual (a cada 12 meses)" a
+    "Mensal"/"Anual"/"Bianual" (renomeado, mesmo id: as tasks antigas mostram o nome
+    novo, e todo prompt que comparava o nome antigo quebrou na hora); "Forma de
+    pagamento" (À vista / Parcelado) virou campo próprio; e "Fidelidade" (12/24 meses)
+    entrou, com uma automação do ClickUp que a preenche pelo produto. O contrato de 24
+    meses agora é o PRODUTO "Endereço Fiscal Litoral - Bianual" (e Batial, Abissal,
+    Comércio), não mais a descrição "contrato de 24 meses".
+    - `mesesDaVenda`: Fidelidade informada > produto "- Bianual" (24) > descrição >
+      12. O sistema preenche Fidelidade vazia e a data de fim por ela.
+    - "Forma de pagamento" entrou em `EXIGIDOS`: só o cliente diz como paga, e o
+      sistema não a deduz. ⚠ **Em aberto com o Diego**: que valor vai nas opções
+      mensais (anual mensal e bianual). Até a resposta, o Everton deixa o campo vazio
+      nelas, e a venda cai no Backlog com o que falta, em vez de o contrato dizer um
+      palpite.
+    - ⚠ **Plano bianual no Conexa só existe na SEATECH** (229 Litoral, 230 Batial,
+      231 Abissal, mensais). SEAHUB e Comércio bianual não têm plano: o agente de
+      contratos registra a pendência em vez de usar o plano de 12 meses.
+    - FATURAMENTO "Bianual" (cobrar a cada 24 meses) não cabe no `conexa_criar_contrato`
+      (não há `biennial`): continua sendo pendência. Não confundir com o PRODUTO bianual.
 
 ### Limpeza dos campos do contato ao resolver a conversa
 
@@ -4072,6 +4093,13 @@ modelo escolher fornecedor.
 - **URL de arquivo da ZapSign expira em 60 min** e a listagem tem cache de 60 s
   (documento recém-criado não aparece nela — use `detalhar`).
 - **WhatsApp automático nasce desligado**: a ZapSign cobra por envio.
+- ⚠ **A ZapSign cria o documento com a variável que ficou de fora**, e o contrato
+  vai ao cliente com `{{FIDELIDADE}}` impresso. `zapsign_gerar_contrato` relê o
+  modelo antes de criar (`variaveisQueFaltam`, comparação EXATA, como a
+  substituição) e recusa sem criar nada. Nasceu em 08/12/2026, quando o Diego refez
+  os modelos de endereço com campos novos. Medido antes de travar: em 45 dias os
+  agentes preencheram todas as variáveis de todo modelo, então nada do que
+  funcionava parou. Custa uma leitura do modelo por geração.
 - **README de MCP não é fonte de rota.** O MCP oficial da ZapSign lista
   `GET /documents`; a API real é `GET /api/v1/docs/`.
 

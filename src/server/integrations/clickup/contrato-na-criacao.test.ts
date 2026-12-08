@@ -50,7 +50,7 @@ const CAMPOS = [
   { id: "f-cel", name: "CELULAR", type: "phone" },
   { id: "f-valor", name: "VALOR CONTRATO", type: "currency" },
   { id: "f-ec", ...sim("Estado Civil", "Solteiro", "Casado") },
-  { id: "f-fat", ...sim("FATURAMENTO", "Mensal (a cada mês)", "Anual (a cada 12 meses)") },
+  { id: "f-fat", ...sim("FATURAMENTO", "Mensal", "Anual") },
   { id: "f-caixa", name: "CPF ou CNPJ Preenchidos", type: "checkbox" },
 ];
 
@@ -130,7 +130,7 @@ const DO_EVERTON = [
   { campo: "CELULAR", valor: "+55 84 90000 0000" },
   { campo: "VALOR CONTRATO", valor: 96.9 },
   { campo: "Estado Civil", valor: "Casado" },
-  { campo: "FATURAMENTO", valor: "Mensal (a cada mês)" },
+  { campo: "FATURAMENTO", valor: "Mensal" },
   { campo: "CPF ou CNPJ Preenchidos", valor: true },
 ];
 

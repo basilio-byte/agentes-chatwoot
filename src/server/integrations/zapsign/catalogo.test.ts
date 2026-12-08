@@ -197,3 +197,85 @@ describe("documento excluído na ZapSign", () => {
     }
   });
 });
+
+describe("gerar_contrato confere as variáveis do modelo antes de criar", () => {
+  /**
+   * A ZapSign cria o documento com a variável que ficou de fora, e o contrato
+   * vai ao cliente com `{{FIDELIDADE}}` impresso. Em 08/12/2026 os modelos de
+   * Endereço Fiscal ganharam campos novos, e o prompt só conhecia os antigos.
+   */
+  const ctx = {
+    provider: IntegrationProvider.ZAPSIGN,
+    config: { ambiente: "producao", modelos: [{ nome: "EV LITORAL PJ", templateId: "tpl-1" }] },
+    credential: "tok",
+    agentId: "a1",
+  };
+  const gerar = tools.find((t) => t.name === "zapsign_gerar_contrato")!;
+  let chamadas: { url: string; metodo: string }[];
+
+  beforeEach(() => {
+    chamadas = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      chamadas.push({ url, metodo: init?.method ?? "GET" });
+      const corpo = url.includes("/templates/")
+        ? {
+            token: "tpl-1",
+            name: "EV LITORAL PJ",
+            inputs: [
+              { variable: "{{NOME COMPLETO}}", required: true },
+              { variable: "{{FIDELIDADE}}", required: true },
+            ],
+          }
+        : {
+            token: "doc-1",
+            name: "EV LITORAL PJ",
+            status: "pending",
+            signers: [{ token: "s1", sign_url: "https://x", name: "Maria", status: "new" }],
+          };
+      return { ok: true, status: 200, json: async () => corpo, text: async () => "" };
+    });
+  });
+
+  const pedido = (campos: { variavel: string; valor: string }[]) => ({
+    modelo: "EV LITORAL PJ",
+    campos,
+    signatarios: [{ nome: "Maria Exemplo", email: "maria@exemplo.com" }],
+  });
+
+  it("variável do modelo fora do pedido: recusa, e nada é criado na ZapSign", async () => {
+    const r = (await gerar.execute(pedido([{ variavel: "{{NOME COMPLETO}}", valor: "Maria" }]), ctx)) as Record<
+      string,
+      unknown
+    >;
+
+    expect(r.gerado).toBe(false);
+    expect(r.faltam).toEqual(["{{FIDELIDADE}}"]);
+    expect(String(r.erro)).toContain("NADA foi gerado");
+    expect(chamadas.some((c) => c.metodo === "POST")).toBe(false);
+  });
+
+  it("⚠ a comparação é exata, como a substituição: '{{ FIDELIDADE }}' não preenche '{{FIDELIDADE}}'", async () => {
+    const r = (await gerar.execute(
+      pedido([
+        { variavel: "{{NOME COMPLETO}}", valor: "Maria" },
+        { variavel: "{{ FIDELIDADE }}", valor: "24 meses" },
+      ]),
+      ctx,
+    )) as Record<string, unknown>;
+    expect(r.faltam).toEqual(["{{FIDELIDADE}}"]);
+  });
+
+  it("com todas as variáveis, cria o documento", async () => {
+    const r = (await gerar.execute(
+      pedido([
+        { variavel: "{{NOME COMPLETO}}", valor: "Maria" },
+        { variavel: "{{FIDELIDADE}}", valor: "24 meses" },
+      ]),
+      ctx,
+    )) as Record<string, unknown>;
+
+    expect(r.gerado).toBeUndefined();
+    expect(chamadas.filter((c) => c.metodo === "POST")).toHaveLength(1);
+    expect(chamadas[0].url).toContain("/templates/tpl-1/");
+  });
+});

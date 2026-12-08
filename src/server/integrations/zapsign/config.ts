@@ -139,3 +139,28 @@ export function normalizarStatusDeSignatario(bruto: string | undefined | null) {
       return "desconhecido" as const;
   }
 }
+
+/**
+ * As variáveis do modelo que o pedido NÃO preenche — nenhuma, para gerar.
+ *
+ * A ZapSign cria o documento sem reclamar da variável que ficou de fora, e o
+ * contrato vai ao cliente (o agente de endereço pede o envio por e-mail) com o
+ * `{{FIDELIDADE}}` impresso no lugar do valor. O caso que motivou: em 08/12/2026
+ * o Diego refez os modelos de Endereço Fiscal com campos novos (Fidelidade e
+ * Forma de pagamento), e o prompt que gera o contrato só conhecia os antigos.
+ *
+ * ⚠ A comparação é EXATA, como a substituição da ZapSign: `{{ CPF }}` não casa
+ * com `{{CPF}}`. Conferir por um critério e substituir por outro não protege nada
+ * (a mesma lição do modelo do Google Docs). Medido antes de travar: nos 45 dias
+ * anteriores, os agentes preencheram todas as variáveis de todo modelo.
+ */
+export function variaveisQueFaltam(
+  doModelo: { variable?: string | null }[],
+  informadas: { variavel: string }[],
+): string[] {
+  const ditas = new Set(informadas.map((c) => c.variavel));
+  const faltam = doModelo
+    .map((i) => i.variable ?? "")
+    .filter((v) => v && !ditas.has(v));
+  return [...new Set(faltam)];
+}

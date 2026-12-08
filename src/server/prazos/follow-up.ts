@@ -94,6 +94,12 @@ const PRODUTOS: Record<string, { categoria: string; atendimento: string }> = {
   "Endereço Fiscal Litoral": { categoria: "Serviços de endereço", atendimento: "Atendimento Comercial" },
   "Endereço Fiscal Batial": { categoria: "Serviços de endereço", atendimento: "Atendimento Comercial" },
   "Endereço Fiscal Abissal": { categoria: "Serviços de endereço", atendimento: "Atendimento Comercial" },
+  "Endereço de Comércio": { categoria: "Serviços de endereço", atendimento: "Atendimento Comercial" },
+  // A variante de 24 meses é OUTRO rótulo do mesmo campo (Diego, 08/12/2026).
+  "Endereço Fiscal Litoral - Bianual": { categoria: "Serviços de endereço", atendimento: "Atendimento Comercial" },
+  "Endereço Fiscal Batial - Bianual": { categoria: "Serviços de endereço", atendimento: "Atendimento Comercial" },
+  "Endereço Fiscal Abissal - Bianual": { categoria: "Serviços de endereço", atendimento: "Atendimento Comercial" },
+  "Endereço de Comércio - Bianual": { categoria: "Serviços de endereço", atendimento: "Atendimento Comercial" },
 };
 
 export const PRODUTOS_DO_CRM = Object.keys(PRODUTOS);

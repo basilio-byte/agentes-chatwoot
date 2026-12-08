@@ -6,6 +6,7 @@ import {
   ehVendaDeEnderecoDoAgente,
   faltamParaOContrato,
   fimDoContrato,
+  mesesDaVenda,
   mesesDoContrato,
 } from "./contrato";
 
@@ -31,6 +32,8 @@ const LISTA = [
   { name: "VALOR CONTRATO" },
   { name: "Estado Civil" },
   { name: "FATURAMENTO" },
+  { name: "Forma de pagamento" },
+  { name: "Fidelidade" },
   { name: "CPF ou CNPJ Preenchidos" },
 ];
 
@@ -45,7 +48,7 @@ const DO_AGENTE = [
   { campo: "CELULAR", valor: "+55 84 90000 0000" },
   { campo: "VALOR CONTRATO", valor: 96.9 },
   { campo: "Estado Civil", valor: "Casado" },
-  { campo: "FATURAMENTO", valor: "Mensal (a cada mês)" },
+  { campo: "FATURAMENTO", valor: "Mensal" },
   { campo: "CPF ou CNPJ Preenchidos", valor: true },
 ];
 
@@ -108,6 +111,29 @@ describe("mesesDoContrato", () => {
   });
 });
 
+describe("mesesDaVenda", () => {
+  const produto = (valor: string, extra: { campo: string; valor: unknown }[] = []) => [
+    { campo: "TIPO DE PRODUTO", valor },
+    ...extra,
+  ];
+
+  it("a variante Bianual do produto é 24 meses; a comum, 12", () => {
+    for (const p of ["Endereço Fiscal Litoral - Bianual", "Endereço Fiscal Batial - Bianual", "Endereço de Comércio - Bianual"]) {
+      expect(mesesDaVenda(produto(p))).toBe(24);
+    }
+    expect(mesesDaVenda(produto("Endereço Fiscal Abissal"))).toBe(12);
+  });
+
+  it("o campo Fidelidade vence o produto; valor fora de 12 e 24 não conta", () => {
+    expect(mesesDaVenda(produto("Endereço Fiscal Litoral - Bianual", [{ campo: "Fidelidade", valor: "12 meses" }]))).toBe(12);
+    expect(mesesDaVenda(produto("Endereço Fiscal Litoral", [{ campo: "Fidelidade", valor: "36 meses" }]))).toBe(12);
+  });
+
+  it("sem o produto bianual, a descrição antiga ainda diz 24 meses", () => {
+    expect(mesesDaVenda(produto("Endereço Fiscal Litoral"), DESCRICAO)).toBe(24);
+  });
+});
+
 describe("fimDoContrato", () => {
   it("26/10/2026 por 24 meses termina em 25/10/2028 — o que a equipe gravou na 14818", () => {
     expect(fimDoContrato("2026-10-26", 24)).toBe("2028-10-25");
@@ -136,6 +162,7 @@ describe("camposDoContratoParaPreencher", () => {
       { campo: "E-mail do responsável", valor: "maria@exemplo.com" },
       { campo: "DATA INICIO CONTRATO", valor: "2026-10-26" },
       { campo: "VENCIMENTO", valor: 26 },
+      { campo: "Fidelidade", valor: "24 meses" },
       { campo: "DATA DE ENCERRAMENTO CONTRATO [BASE CLIENTES]", valor: "2028-10-25" },
       { campo: "✍️ Razão Social", valor: "EXEMPLO SERVICOS LTDA" },
     ]);
@@ -153,6 +180,7 @@ describe("camposDoContratoParaPreencher", () => {
     expect(r.map((c) => c.campo)).toEqual([
       "E-mail do responsável",
       "DATA INICIO CONTRATO",
+      "Fidelidade",
       "DATA DE ENCERRAMENTO CONTRATO [BASE CLIENTES]",
     ]);
   });
@@ -161,10 +189,25 @@ describe("camposDoContratoParaPreencher", () => {
     expect(preencher().some((c) => c.campo === "E-mail do responsável")).toBe(true);
   });
 
-  it("sem a duração na descrição, a data de fim fica em branco", () => {
+  it("sem duração na descrição, endereço comum é o contrato de 12 meses", () => {
     const r = preencher({ descricao: "Plano Litoral, alteração de endereço." });
-    expect(r.some((c) => c.campo.startsWith("DATA DE ENCERRAMENTO"))).toBe(false);
-    expect(r.some((c) => c.campo === "DATA INICIO CONTRATO")).toBe(true);
+    expect(r).toContainEqual({ campo: "Fidelidade", valor: "12 meses" });
+    expect(r).toContainEqual({ campo: "DATA DE ENCERRAMENTO CONTRATO [BASE CLIENTES]", valor: "2027-10-25" });
+  });
+
+  it("produto bianual é 24 meses, diga a descrição o que disser (08/12/2026)", () => {
+    const bianual = DO_AGENTE.map((c) =>
+      c.campo === "TIPO DE PRODUTO" ? { ...c, valor: "Endereço Fiscal Litoral - Bianual" } : c,
+    );
+    const r = preencher({ campos: bianual, descricao: "Plano Litoral, contrato de 12 meses." });
+    expect(r).toContainEqual({ campo: "Fidelidade", valor: "24 meses" });
+    expect(r).toContainEqual({ campo: "DATA DE ENCERRAMENTO CONTRATO [BASE CLIENTES]", valor: "2028-10-25" });
+  });
+
+  it("⚠ a Fidelidade que o agente escreveu fica, e é ela que conta a data de fim", () => {
+    const r = preencher({ campos: [...DO_AGENTE, { campo: "Fidelidade", valor: "12 meses" }] });
+    expect(r.some((c) => c.campo === "Fidelidade")).toBe(false);
+    expect(r).toContainEqual({ campo: "DATA DE ENCERRAMENTO CONTRATO [BASE CLIENTES]", valor: "2027-10-25" });
   });
 
   it("⚠ consulta de CNPJ sem resposta: a razão social fica em branco, nunca inventada", () => {
@@ -244,6 +287,7 @@ describe("faltamParaOContrato", () => {
 
   it("depois do que o sistema preenche, sobra o que só o cliente sabe", () => {
     expect(faltamParaOContrato({ campos: completa, camposDaLista: LISTA })).toEqual([
+      "Forma de pagamento",
       "RG / ID / RNE",
       "Endereço Sócio",
       "CPF",
@@ -255,6 +299,7 @@ describe("faltamParaOContrato", () => {
       "Razão Social",
       "RESPONSÁVEL",
       "E-mail do responsável",
+      "Forma de pagamento",
       "RG / ID / RNE",
       "Endereço Sócio",
       "RAMO DE ATIVIDADE",
@@ -271,12 +316,13 @@ describe("faltamParaOContrato", () => {
       { campo: "RG / ID / RNE", valor: "1234567 SSP RN" },
       { campo: "CPF", valor: "11144477735" },
       { campo: "📍 Endereço Sócio", valor: "Rua das Palmeiras, 200, Natal - RN" },
+      { campo: "Forma de pagamento", valor: "Parcelado" },
     ];
     expect(faltamParaOContrato({ campos: tudo, camposDaLista: LISTA })).toEqual([]);
   });
 
   it("⚠ cada campo da regra da Base de clientes é cobrado: sem celular, valor, estado civil ou faturamento a task não sobe", () => {
-    for (const nome of ["CELULAR", "VALOR CONTRATO", "Estado Civil", "FATURAMENTO"]) {
+    for (const nome of ["CELULAR", "VALOR CONTRATO", "Estado Civil", "FATURAMENTO", "Forma de pagamento"]) {
       const sem = completa.filter((c) => c.campo !== nome);
       expect(faltamParaOContrato({ campos: sem, camposDaLista: LISTA })).toContain(nome);
     }

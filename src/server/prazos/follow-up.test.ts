@@ -74,6 +74,15 @@ describe("o produto do lead", () => {
       categoria: "Serviços de endereço",
     });
   });
+
+  it("a variante bianual é rótulo próprio do CRM, com a mesma categoria (08/12/2026)", () => {
+    expect(classificacaoDoProduto("endereco fiscal batial - bianual")).toEqual({
+      produto: "Endereço Fiscal Batial - Bianual",
+      categoria: "Serviços de endereço",
+      atendimento: "Atendimento Comercial",
+    });
+    expect(classificacaoDoProduto("Endereço de Comércio")).toMatchObject({ categoria: "Serviços de endereço" });
+  });
 });
 
 describe("o celular no formato do CRM", () => {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 
 /**
  * O lado do BANCO da emissão. Os testes de `emitir.test.ts` usam um repositório
@@ -294,6 +294,13 @@ describe("cobrança paga sem decisão: só as que a equipe ainda não ouviu", ()
   });
 
   it("⚠ lê MUITO mais que 50 para achar as que faltam, e entrega no máximo 50 por rodada", async () => {
+    // A data mínima é a mais recente entre o corte e "hoje - 60 dias" (a janela da emissão): sem
+    // congelar o relógio, o corte de 08/10 deixou de valer em 08/12/2026 e o teste quebrou sozinho.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-20T12:00:00-03:00"));
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const todas = Array.from({ length: 120 }, (_, i) => sem(i + 1));
     db.cobrancaFiscal.findMany.mockResolvedValue(todas);
     db.webhookEvent.findMany.mockResolvedValue([]);

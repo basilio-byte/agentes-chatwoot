@@ -99,6 +99,31 @@ export function mesesDoContrato(descricao?: string | null): 12 | 24 | undefined 
   return n === 12 || n === 24 ? n : undefined;
 }
 
+/** "12 meses" / "24 meses" do campo Fidelidade; outro valor não conta. */
+function mesesDaFidelidade(valor: unknown): 12 | 24 | undefined {
+  const n = Number(texto(valor).match(/^(\d{1,2})\s*meses$/i)?.[1]);
+  return n === 12 || n === 24 ? n : undefined;
+}
+
+/**
+ * Quanto tempo dura a venda de endereço, e de onde isso vem, em ordem (decisão do
+ * Diego em 08/12/2026: a fidelidade de 24 meses é o PRODUTO bianual — "Endereço
+ * Fiscal Litoral - Bianual" —, e uma automação do ClickUp preenche o campo
+ * Fidelidade a partir dele):
+ *
+ * 1. o campo Fidelidade, se o agente o preencheu;
+ * 2. o produto: "- Bianual" no nome é 24 meses;
+ * 3. a descrição ("contrato de 24 meses"), que era o único jeito antes do produto
+ *    bianual e é o que um prompt ainda não atualizado escreve;
+ * 4. senão, 12 meses: endereço sem a variante bianual é o contrato de 12.
+ */
+export function mesesDaVenda(campos: Campo[], descricao?: string | null): 12 | 24 {
+  const fidelidade = mesesDaFidelidade(valorDe(campos, "Fidelidade"));
+  if (fidelidade) return fidelidade;
+  if (/\bbianual\b/.test(normalizar(texto(valorDe(campos, "TIPO DE PRODUTO"))))) return 24;
+  return mesesDoContrato(descricao) ?? 12;
+}
+
 /**
  * O último dia do contrato: o início mais N meses, menos um dia — 26/10/2026 por
  * 24 meses termina em 25/10/2028, que é o que a equipe gravou na venda da 14818
@@ -143,6 +168,11 @@ const igual = (alvo: string) => (n: string) => n === alvo;
  * (outra regra do ClickBot devolve a task ao Backlog sem ele) e CPF e Sede da
  * Empresa (o agente de contratos os exige para gerar o documento).
  *
+ * Forma de pagamento (À vista / Parcelado) entrou em 08/12/2026, quando o Diego
+ * separou o campo do FATURAMENTO: o contrato novo a imprime, e só o cliente diz
+ * como vai pagar — o sistema não a deduz. A Fidelidade não entra aqui porque o
+ * sistema a preenche sozinho (`mesesDaVenda`).
+ *
  * ⚠ Nenhum campo da lista está marcado como obrigatório na configuração do
  * ClickUp: a lista mora DENTRO da regra. Mudou a regra? Muda aqui, e só aqui.
  * A ordem é a de leitura da mensagem à equipe.
@@ -156,6 +186,7 @@ const EXIGIDOS: Exigido[] = [
   { rotulo: "CPF ou CNPJ Preenchidos", casa: igual("cpf ou cnpj preenchidos") },
   { rotulo: "Estado Civil", casa: igual("estado civil") },
   { rotulo: "FATURAMENTO", casa: igual("faturamento") },
+  { rotulo: "Forma de pagamento", casa: igual("forma de pagamento") },
   { rotulo: "RG / ID / RNE", casa: (n) => n.startsWith("rg") },
   { rotulo: "Endereço Sócio", casa: (n) => n.includes("endereco socio") },
   { rotulo: "RAMO DE ATIVIDADE", casa: igual("ramo de atividade") },
@@ -184,7 +215,8 @@ const temCnpj = (campos: Campo[]) => cnpjDosCampos(campos) !== null;
  *   quem o agente pediu nome e e-mail (Passo 3 do prompt).
  * - Início e vencimento: o dia da venda — o prompt já diz que o vencimento é a
  *   data da contratação.
- * - Fim: o início somado à duração que o agente escreveu na descrição.
+ * - Fidelidade e fim: a duração da venda (`mesesDaVenda`), e o fim é o início
+ *   somado a ela.
  * - Razão Social: a da Receita quando há CNPJ; sem CNPJ (pessoa física), o nome
  *   completo, regra do próprio aviso do ClickBot.
  */
@@ -222,8 +254,9 @@ export function camposDoContratoParaPreencher(args: {
   poe(igual("data inicio contrato"), hoje);
   poe(igual("vencimento"), Number(hoje.slice(8, 10)));
 
-  const meses = mesesDoContrato(args.descricao);
-  poe((n) => n.startsWith("data de encerramento contrato"), meses ? fimDoContrato(hoje, meses) : null);
+  const meses = mesesDaVenda(campos, args.descricao);
+  poe(igual("fidelidade"), `${meses} meses`);
+  poe((n) => n.startsWith("data de encerramento contrato"), fimDoContrato(hoje, meses));
 
   poe((n) => n.includes("razao social"), temCnpj(campos) ? args.razaoSocial : nome || null);
 

@@ -5,6 +5,7 @@ import {
   AUTH_MODES,
   normalizarStatusDeSignatario,
   resolverModelo,
+  variaveisQueFaltam,
   zapsignConfigSchema,
   type ZapSignConfig,
 } from "./config";
@@ -225,6 +226,21 @@ export const zapsignIntegration: IntegrationDefinition = {
         const { templateId, nomes } = resolverModelo(args.modelo, config);
         if (!templateId) {
           return { erro: `"${args.modelo}" não é um modelo conhecido.`, modelosCadastrados: nomes };
+        }
+
+        // Confere contra o modelo como ele está AGORA, e não contra o que o agente
+        // leu antes: a equipe edita o modelo na ZapSign, e a variável nova que o
+        // pedido não traz sairia impressa no contrato, com as chaves.
+        const modelo = await cliente.detalharModelo(templateId);
+        const faltam = variaveisQueFaltam(modelo.inputs ?? [], args.campos);
+        if (faltam.length) {
+          return {
+            gerado: false,
+            erro: `O modelo "${modelo.name}" tem ${faltam.length === 1 ? "uma variável que o pedido não preencheu" : `${faltam.length} variáveis que o pedido não preencheu`}: ${faltam.join(", ")}. NADA foi gerado.`,
+            faltam,
+            observacao:
+              "Gere de novo com TODAS as variáveis do modelo, escritas exatamente como zapsign_ver_modelo as devolve. Se não souber que valor vai numa delas, não invente: registre que o modelo pede um campo que você não sabe preencher.",
+          };
         }
 
         const [principal, ...demais] = args.signatarios;
