@@ -1,0 +1,33 @@
+#!/bin/sh
+# Ponte MCP do Open Design (criada em 15/10/2026; instancias desde 09/12/2026).
+# Roda o MCP oficial (stdio) DENTRO do conteiner do Open Design, onde a conexao
+# com o daemon e local e dispensa o OD_API_TOKEN. Unico comando que as chaves SSH
+# do usuario odmcp conseguem executar (comando forcado em authorized_keys + sudo).
+# O cliente nao escolhe o que roda aqui: a instancia vem do comando forcado da
+# PROPRIA chave, e o sudoers so aceita os argumentos abaixo.
+#
+#   (sem argumento) -> Open Design do Nathã, SEM filtro. E o OpenClaw do Nathã
+#                      (chave openclaw-xqxb-opendesign, 15/10); ele filtra do lado dele.
+#   natha           -> Open Design do Nathã, com filtro (OpenBot do Nathã).
+#   victor          -> Open Design do Victor Hugo, com filtro (OpenBot do Victor).
+#
+# O filtro (/usr/local/lib/od-mcp-filtro.py) tira as ferramentas de apagar e de
+# geracao automatica e troca os links 127.0.0.1:7456 pelo endereco publico.
+set -eu
+inst="${1:-}"
+url=""
+case "$inst" in
+  "")     svc=seahub_open-design ;;
+  natha)  svc=seahub_open-design;        url=https://design.seahubcoworking.com.br ;;
+  victor) svc=seahub_open-design-victor; url=https://design-victor.seahubcoworking.com.br ;;
+  *) echo "od-mcp: instancia desconhecida" >&2; exit 2 ;;
+esac
+cid=$(docker ps -q --filter label=com.docker.swarm.service.name=$svc --filter status=running | head -1)
+if [ -z "$cid" ]; then
+  echo "open-design ($svc): conteiner nao esta rodando" >&2
+  exit 1
+fi
+if [ -z "$inst" ]; then
+  exec docker exec -i "$cid" node apps/daemon/dist/cli.js mcp --daemon-url http://127.0.0.1:7456
+fi
+exec /usr/bin/python3 /usr/local/lib/od-mcp-filtro.py "$url" docker exec -i "$cid" node apps/daemon/dist/cli.js mcp --daemon-url http://127.0.0.1:7456
