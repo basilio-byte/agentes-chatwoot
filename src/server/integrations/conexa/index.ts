@@ -221,6 +221,11 @@ function unidadeOuErro(termo: string | undefined, config: ConexaConfig) {
   };
 }
 
+/** O nome cadastrado de uma unidade, para o modelo e para quem lê o retorno. */
+function nomeDaUnidade(companyId: number, config: ConexaConfig) {
+  return config.unidades.find((u) => u.companyId === companyId)?.nome ?? `unidade ${companyId}`;
+}
+
 const unidadeSchema = z
   .string()
   .optional()
@@ -247,12 +252,17 @@ export const conexaIntegration: IntegrationDefinition = {
       name: "conexa_buscar_cliente",
       categoria: "Clientes",
       description:
-        "Procura um cliente no ERP por CPF, CNPJ ou nome. Use ANTES de criar contrato, cobrança ou reserva — quase tudo no Conexa precisa do id do cliente. Devolve id e nome; documento e contato ficam em conexa_ver_cliente.",
+        "Procura um cliente no ERP por CPF, CNPJ ou nome. Use ANTES de criar contrato, cobrança ou reserva — quase tudo no Conexa precisa do id do cliente. Devolve id, nome e a unidade de cada cliente; documento e contato ficam em conexa_ver_cliente.",
       inputSchema: z.object({
         cpf: z.string().optional().describe("Só os números."),
         cnpj: z.string().optional().describe("Só os números."),
         nome: z.string().optional().describe("Parte do nome ou razão social."),
-        unidade: unidadeSchema,
+        unidade: z
+          .string()
+          .optional()
+          .describe(
+            "Empresa cadastrada na configuração do Conexa — NÃO é o endereço: Seaway, Sebrae e Ayrton Senna não são unidades aqui. Omita para procurar primeiro na principal e, sem resultado, nas outras.",
+          ),
       }),
       async execute(entrada, ctx) {
         const args = entrada as {
@@ -269,21 +279,52 @@ export const conexaIntegration: IntegrationDefinition = {
           return { erro: "Informe CPF, CNPJ ou nome para procurar." };
         }
 
-        const { itens, temMais } = await cliente.buscarClientes({
-          companyId: unidade.companyId,
+        const filtros = {
           cpf: args.cpf?.replace(/\D/g, ""),
           cnpj: args.cnpj?.replace(/\D/g, ""),
           name: args.nome,
           limit: LIMITE,
+        };
+        let { itens, temMais } = await cliente.buscarClientes({
+          companyId: unidade.companyId,
+          ...filtros,
         });
 
+        // ⚠ Sem unidade, a busca olhava SÓ a primeira empresa cadastrada, e um
+        // cliente da outra voltava como "não encontrado" — que o agente lê como
+        // "não existe". Em 07 e 09/12/2026 o agente de Salas Privativas deixou
+        // de criar três contratos assim: os três clientes eram da SEATECH.
+        // Procurar nas outras SÓ quando a principal volta vazia mantém igual
+        // todo caso que já achava alguém. Unidade pedida explicitamente vale
+        // como pedida: quem a informou quer aquela empresa.
+        const principal = nomeDaUnidade(unidade.companyId, config);
+        const outras = args.unidade
+          ? []
+          : config.unidades.filter((u) => u.companyId !== unidade.companyId);
+        let emOutraUnidade = false;
+        if (!itens.length && outras.length) {
+          ({ itens, temMais } = await cliente.buscarClientes({
+            companyId: outras.map((u) => u.companyId),
+            ...filtros,
+          }));
+          emOutraUnidade = itens.length > 0;
+        }
+
         if (!itens.length) {
-          return { encontrados: 0, aviso: "Nenhum cliente com esses dados." };
+          return {
+            encontrados: 0,
+            aviso: outras.length
+              ? `Nenhum cliente com esses dados em nenhuma unidade (procurei em ${[principal, ...outras.map((u) => u.nome)].join(" e ")}).`
+              : "Nenhum cliente com esses dados.",
+          };
         }
         return {
           encontrados: itens.length,
           temMais,
           clientes: itens.map((c) => semVazios(formatarClienteResumo(c))),
+          ...(emOutraUnidade && {
+            aviso: `Nada em ${principal}: o cliente acima é de OUTRA unidade, a que vem em "unidade". Use essa unidade nos passos seguintes — os planos se repetem por unidade, com preço diferente, e o contrato precisa ser num plano da unidade do cliente (conexa_listar_planos com unidade igual a esse número).`,
+          }),
         };
       },
     },
@@ -577,7 +618,7 @@ export const conexaIntegration: IntegrationDefinition = {
       name: "conexa_listar_planos",
       categoria: "Planos e produtos",
       description:
-        "Lista os planos ativos com os valores ATUAIS. Use isto em vez de recitar preço de memória: preço muda, e o do ERP é o que vale.",
+        "Lista os planos ativos com os valores ATUAIS. Use isto em vez de recitar preço de memória: preço muda, e o do ERP é o que vale. Os planos se repetem por unidade, com o mesmo nome e preço diferente: para um contrato, passe em unidade o número da unidade do cliente (o que veio em conexa_buscar_cliente, ex.: \"4\").",
       inputSchema: z.object({
         nome: z.string().optional().describe("Parte do nome do plano."),
         unidade: unidadeSchema,
@@ -707,6 +748,44 @@ export const conexaIntegration: IntegrationDefinition = {
             ...(await linksDoContrato(cliente, config.baseUrl, args.clienteId, jaExiste.id)),
             observacao:
               "O cliente JÁ tem um contrato ativo neste plano — nenhum contrato novo foi criado, para não gerar cobrança em dobro. Use o contrato acima. Se a contratação for mesmo outra (outro endereço, por exemplo), peça para alguém da equipe criar no Conexa.",
+          };
+        }
+
+        // ⚠ Plano de OUTRA unidade que a do cliente: os planos se repetem por
+        // unidade, com o mesmo nome ("Contrato: Sala 05 - Loja 24" é o 78 na
+        // SEAHUB e o 240 na SEATECH, com preços diferentes), e a lista de planos
+        // sem unidade só mostra a primeira. Em 09/12/2026 o agente de Salas
+        // Privativas apontou o 78 para um cliente da SEATECH; se o tivesse
+        // achado, o contrato sairia no plano e no preço da empresa errada. Na
+        // dúvida (leitura que falha), não cria, como a conferência acima. Sem a
+        // unidade num dos dois (campo ausente), não há o que comparar.
+        let unidades: { doCliente?: number; doPlano?: number };
+        try {
+          const [doCliente, doPlano] = await Promise.all([
+            cliente.obterCliente(args.clienteId),
+            cliente.obterPlano(args.planoId),
+          ]);
+          unidades = {
+            doCliente: formatarClienteResumo(doCliente).unidade,
+            doPlano: formatarPlano(doPlano).unidade,
+          };
+        } catch {
+          return {
+            criado: false,
+            erro: "não consegui conferir se o plano é da mesma unidade do cliente.",
+            comoResolver:
+              "Sem essa conferência eu não crio: um contrato no plano de outra unidade sai com o preço e a empresa errados. Tente de novo; se persistir, peça para alguém criar o contrato no Conexa.",
+          };
+        }
+        if (
+          unidades.doCliente !== undefined &&
+          unidades.doPlano !== undefined &&
+          unidades.doCliente !== unidades.doPlano
+        ) {
+          return {
+            criado: false,
+            erro: `O plano ${args.planoId} é da unidade ${unidades.doPlano} (${nomeDaUnidade(unidades.doPlano, config)}), e o cliente ${args.clienteId} é da unidade ${unidades.doCliente} (${nomeDaUnidade(unidades.doCliente, config)}). Nenhum contrato foi criado.`,
+            comoResolver: `Os planos se repetem por unidade, com o mesmo nome e preço diferente. Procure o plano equivalente com conexa_listar_planos e unidade "${unidades.doCliente}", e crie o contrato com ele.`,
           };
         }
 

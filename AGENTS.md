@@ -3817,6 +3817,27 @@ com mock — e mock aceita qualquer corpo. A tradução de ida é pura e testada
 - **Unidade do Conexa é EMPRESA, não prédio.** As da Seahub são `SEAHUB
   COWORKING` e `SEATECH`; "Seaway", "Sebrae" e "Ayrton Senna" não existem ali, e
   a descrição do parâmetro diz isso ao modelo.
+- ⚠⚠ **Sem `unidade`, a ferramenta usa a PRIMEIRA empresa cadastrada (SEAHUB),
+  e o cliente da outra voltava como "não encontrado"** (09/12/2026, pergunta do
+  Lucas). O agente de Salas Privativas deixou de criar três contratos assim
+  (Giulliana, Contatech, Segantini, todos da SEATECH), e o modelo lê "não
+  encontrado" como "não existe". Em 60 dias, buscas por documento sem unidade
+  voltaram vazias 11 vezes nele, 44 em Salas de Reunião (5 desses turnos
+  cadastraram cliente novo depois) e 30 no Financeiro. Quantas eram da SEATECH
+  não foi medido.
+  - `conexa_buscar_cliente` sem unidade procura na principal e, SÓ se ela
+    voltar vazia, nas outras, com um aviso dizendo que o cliente é de outra
+    unidade. Todo caso que já achava alguém continua igual (uma chamada só);
+    unidade pedida explicitamente não é ampliada.
+  - **Os planos se repetem por unidade, com o mesmo nome e preço diferente**
+    ("Contrato: Sala 05 - Loja 24" é o 78 na SEAHUB e o 240 na SEATECH), e
+    `conexa_listar_planos` sem unidade só mostra a primeira. A descrição manda
+    passar a unidade do cliente, e **`conexa_criar_contrato` recusa plano de
+    unidade diferente da do cliente** (lê os dois antes; leitura que falha não
+    cria). Conferido antes de travar: os 33 contratos que os agentes criaram em
+    90 dias tinham plano da unidade do cliente.
+  - `conexa_criar_cliente` continua barrando só cadastro na MESMA unidade: é a
+    busca que precisa achar o da outra.
 - **A busca não devolve contato.** Por nome, volta até 25 homônimos; e-mail,
   telefone e documento só em `conexa_ver_cliente`, de um cliente escolhido.
 

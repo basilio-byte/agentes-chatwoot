@@ -134,7 +134,8 @@ export class ConexaClient {
   // ─── Clientes ────────────────────────────────────────────────────────────
 
   buscarClientes(filtros: {
-    companyId?: number;
+    /** Uma unidade, ou várias (a API aceita a lista separada por vírgula). */
+    companyId?: number | number[];
     name?: string;
     cpf?: string;
     cnpj?: string;

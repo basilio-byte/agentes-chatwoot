@@ -701,6 +701,135 @@ describe("clientes", () => {
   });
 });
 
+/**
+ * As duas empresas da Seahub no Conexa, como na configuração de produção.
+ *
+ * ⚠ Em 07 e 09/12/2026 o agente de Salas Privativas procurou três clientes
+ * pelo CNPJ, sem unidade, e a busca só olhou a SEAHUB: os três eram da SEATECH,
+ * voltaram como "não encontrado", e nenhum contrato foi criado. A lista de
+ * planos tinha o mesmo defeito (sugeriu o plano 78, da SEAHUB, para um cliente
+ * da SEATECH).
+ */
+describe("unidade do cliente e do plano", () => {
+  const duasUnidades = (): ToolContext => ({
+    ...ctx(),
+    config: {
+      baseUrl: "https://seahub.conexa.app/index.php/api/v2",
+      unidades: [
+        { nome: "SEAHUB COWORKING", companyId: 3 },
+        { nome: "SEATECH", companyId: 4 },
+      ],
+    },
+  });
+  const vazio = { data: [], pagination: { hasNext: false } };
+  const naUnidade = (unidade: number) => ({
+    data: [{ customerId: 5013, name: "Empresa", isActive: true, companyId: unidade }],
+    pagination: { hasNext: false },
+  });
+
+  describe("conexa_buscar_cliente", () => {
+    const buscar = (entrada: Record<string, unknown>) =>
+      tool("conexa_buscar_cliente").execute(entrada, duasUnidades()) as Promise<
+        Record<string, unknown> & { clientes?: Record<string, unknown>[] }
+      >;
+
+    it("sem unidade e sem resultado na principal, procura nas outras e diz de qual unidade é", async () => {
+      responder(({ url }) =>
+        url.searchParams.get("companyId[]") === "4"
+          ? { corpo: naUnidade(4) }
+          : { corpo: vazio },
+      );
+
+      const r = await buscar({ cnpj: "63885879000116" });
+
+      expect(chamadas.map((c) => c.url.searchParams.get("companyId[]"))).toEqual(["3", "4"]);
+      // O documento vai igual nas duas buscas.
+      expect(chamadas[1].url.searchParams.get("cnpj")).toBe("63885879000116");
+      expect(r.encontrados).toBe(1);
+      expect(r.clientes?.[0]).toMatchObject({ id: 5013, unidade: 4 });
+      expect(String(r.aviso)).toContain("OUTRA unidade");
+      expect(String(r.aviso)).toContain("conexa_listar_planos");
+    });
+
+    it("achou na principal: uma busca só, igual a antes", async () => {
+      responder(() => ({ corpo: naUnidade(3) }));
+
+      const r = await buscar({ cpf: "01731631499" });
+
+      expect(chamadas).toHaveLength(1);
+      expect(chamadas[0].url.searchParams.get("companyId[]")).toBe("3");
+      expect(r.clientes?.[0]).toMatchObject({ unidade: 3 });
+      expect(r.aviso).toBeUndefined();
+    });
+
+    it("unidade pedida explicitamente não é ampliada", async () => {
+      responder(() => ({ corpo: vazio }));
+
+      const r = await buscar({ cnpj: "63885879000116", unidade: "SEAHUB COWORKING" });
+
+      expect(chamadas).toHaveLength(1);
+      expect(r.encontrados).toBe(0);
+    });
+
+    it("sem resultado em nenhuma, diz onde procurou", async () => {
+      responder(() => ({ corpo: vazio }));
+
+      const r = await buscar({ cnpj: "63885879000116" });
+
+      expect(chamadas).toHaveLength(2);
+      expect(r.encontrados).toBe(0);
+      expect(String(r.aviso)).toContain("SEAHUB COWORKING e SEATECH");
+    });
+  });
+
+  describe("conexa_criar_contrato", () => {
+    const contrato = { clienteId: 5013, planoId: 78, periodicidade: "monthly", inicio: "2026-12-09" };
+    /** Cliente na unidade `doCliente`, plano na `doPlano`, nenhum contrato ativo. */
+    const conexa = (doCliente: number, doPlano: number) =>
+      responder(({ url, metodo }) => {
+        if (metodo === "POST") return { corpo: { id: 13333 } };
+        if (url.pathname.endsWith("/customer/5013")) return { corpo: { customerId: 5013, companyId: doCliente } };
+        if (url.pathname.endsWith("/plan/78")) return { corpo: { planId: 78, companyId: doPlano } };
+        return { corpo: vazio };
+      });
+
+    it("plano de outra unidade que a do cliente NÃO cria, e diz onde procurar o certo", async () => {
+      conexa(4, 3);
+
+      const r = (await tool("conexa_criar_contrato").execute(contrato, duasUnidades())) as Record<string, unknown>;
+
+      expect(r.criado).toBe(false);
+      expect(String(r.erro)).toContain("SEAHUB COWORKING");
+      expect(String(r.erro)).toContain("SEATECH");
+      expect(String(r.comoResolver)).toContain('unidade "4"');
+      expect(chamadas.some((c) => c.metodo === "POST")).toBe(false);
+    });
+
+    it("plano da mesma unidade do cliente cria normalmente", async () => {
+      conexa(4, 4);
+
+      const r = (await tool("conexa_criar_contrato").execute(contrato, duasUnidades())) as Record<string, unknown>;
+
+      expect(r).toMatchObject({ criado: true, contratoId: 13333 });
+    });
+
+    it("sem conseguir ler a unidade do plano, NÃO cria", async () => {
+      responder(({ url, metodo }) => {
+        if (metodo === "POST") return { corpo: { id: 13333 } };
+        if (url.pathname.endsWith("/plan/78")) return { status: 503, corpo: {} };
+        if (url.pathname.endsWith("/customer/5013")) return { corpo: { customerId: 5013, companyId: 4 } };
+        return { corpo: vazio };
+      });
+
+      const r = (await tool("conexa_criar_contrato").execute(contrato, duasUnidades())) as Record<string, unknown>;
+
+      expect(r.criado).toBe(false);
+      expect(String(r.erro)).toContain("mesma unidade");
+      expect(chamadas.some((c) => c.metodo === "POST")).toBe(false);
+    });
+  });
+});
+
 describe("conexa_faturar_reserva", () => {
   const BASE = "/index.php/api/v2";
   const faturar = (extra: Record<string, unknown> = {}) =>
