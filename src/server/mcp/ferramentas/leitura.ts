@@ -1380,7 +1380,7 @@ const verComissaoDeRenovacao = ferramenta({
   name: "ver_comissao_de_renovacao",
   title: "Ver a comissão de renovação do mês",
   description:
-    "A comissão do financeiro pelas renovações com reajuste PAGAS no mês pedido (padrão: o mês corrente), a mesma apuração da aba \"Comissão\" de /renovacoes. Regras do Laércio (02/12/2026): base = valor renovado menos o valor de antes do lote, POR MÊS (anual ÷ 12, semestral ÷ 6); teto de R$ 500 por contrato; só conta o que foi pago, no mês do pagamento; levas de M−3 a M+1 (a renovação paga antes do mês da leva conta no mês do pagamento); divisão 50% Pedro e 50% Laércio. \"Pago\" é a primeira cobrança depois do lote com a venda deste contrato no valor reajustado; a fatura ANTIGA paga depois do lote não é renovação. A TROCA de contrato na renovação conta: o contrato da leva acabou e o cliente pagou um novo na janela da renovação dele (`origemDoValorAnterior: \"troca\"`, com `contratoAnterior`); a diferença é entre o novo e o de antes do lote do que acabou. `linhas` são os contratos que contam; `conferir`, o que a regra não decide sozinha (cobrança sem venda ligada, sem valor de antes, troca ambígua ou que o sistema não prova ter sido na renovação); `aguardando`, reajustados ainda sem o pagamento do ciclo novo (o motivo diz quando o contrato já não está ativo). Valores em reais. Tudo vem do banco (retrato dos contratos e cobranças registradas pelas notas fiscais), não do Conexa ao vivo. Novembro/2026 foi fechado à mão e a unidade da One não é lida.",
+    "A comissão do financeiro pelas renovações com reajuste PAGAS no mês pedido (padrão: o mês corrente), a mesma apuração da aba \"Comissão\" de /renovacoes. Regras do Laércio (02 e 10/12/2026): base = valor renovado menos o da FATURA ANTERIOR ao reajuste (`origemDoValorAnterior: \"fatura\"`, com `cobrancaAnterior`; sem ela guardada, o da véspera do lote: \"retrato\" ou \"deduzido\" do percentual), POR MÊS (anual ÷ 12, semestral ÷ 6); teto de R$ 500 por contrato; só conta o que foi pago, no mês do pagamento; levas de M−3 a M+1 (a renovação paga antes do mês da leva conta no mês do pagamento); divisão 50% Pedro e 50% Laércio. \"Pago\" é a primeira cobrança depois do lote com a venda deste contrato no valor reajustado, ou a cobrança SEM venda ligada no valor exato do contrato renovado, quando só um contrato do cliente bate (`pagoSemVenda: true`); a fatura ANTIGA paga depois do lote não é renovação. A TROCA de contrato na renovação conta: o contrato da leva acabou e o cliente pagou um novo na janela da renovação dele (`origemDoValorAnterior: \"troca\"`, com `contratoAnterior`); a diferença é entre o novo e o de antes do lote do que acabou. `linhas` são os contratos que contam; `conferir`, o que a regra não decide sozinha (cobrança sem venda ligada, sem valor de antes, troca ambígua ou que o sistema não prova ter sido na renovação); `aguardando`, reajustados ainda sem o pagamento do ciclo novo (o motivo diz quando o contrato já não está ativo). Valores em reais. Tudo vem do banco (retrato dos contratos e cobranças registradas pelas notas fiscais), não do Conexa ao vivo. Novembro/2026 foi fechado à mão e a unidade da One não é lida.",
   papel: UserRole.ADMIN,
   anotacoes: CONSULTA,
   entrada: z.strictObject({
@@ -1430,6 +1430,7 @@ const verComissaoDeRenovacao = ferramenta({
         periodicidade: l.periodicidade,
         valorAnterior: reaisDeCentavos(l.anteriorCentavos),
         origemDoValorAnterior: l.origemDoAnterior,
+        cobrancaAnterior: l.cobrancaAnteriorId ?? undefined,
         contratoAnterior: l.contratoAnteriorId ?? undefined,
         planoAnterior: l.planoAnterior ?? undefined,
         valorRenovado: reaisDeCentavos(l.atualCentavos),
@@ -1438,6 +1439,7 @@ const verComissaoDeRenovacao = ferramenta({
         tetoAplicado: l.tetoAplicado || undefined,
         cobranca: l.cobrancaId,
         pagaEm: l.pagaEm,
+        pagoSemVenda: l.pagoSemVenda || undefined,
         unidade: l.empresaId,
       })),
       conferir: apuracao.conferir.slice(0, teto).map(pendente),

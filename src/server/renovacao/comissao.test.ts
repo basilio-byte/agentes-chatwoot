@@ -73,23 +73,248 @@ describe("reajuste do ciclo", () => {
 });
 
 describe("valor de antes", () => {
-  it("o retrato congelado no lote é o valor de antes", () => {
-    expect(valorDeAntes(contrato())).toEqual({ centavos: 10_000, origem: "retrato" });
+  it("sem fatura anterior guardada, o retrato congelado no lote é o valor de antes", () => {
+    expect(valorDeAntes(contrato())).toEqual({ centavos: 10_000, origem: "retrato", cobrancaAnteriorId: null });
   });
 
   it("com o lote antes do retrato, calcula do percentual quando fecha no centavo", () => {
     const c = contrato({ valorCentavos: 10_463, reajusteDoRetrato: "2026-11-24" });
-    expect(valorDeAntes(c)).toEqual({ centavos: 10_000, origem: "deduzido" });
+    expect(valorDeAntes(c)).toEqual({ centavos: 10_000, origem: "deduzido", cobrancaAnteriorId: null });
   });
 
   it("calcula mesmo quando a volta erra um centavo (o Conexa arredonda diferente)", () => {
     const c = contrato({ valorCentavos: 10_474, valorAtualCentavos: 10_474, reajusteDoRetrato: "2026-11-24" });
-    expect(valorDeAntes(c)).toEqual({ centavos: 10_011, origem: "deduzido" });
+    expect(valorDeAntes(c)).toEqual({ centavos: 10_011, origem: "deduzido", cobrancaAnteriorId: null });
   });
 
   it("sem retrato de antes do lote e sem percentual, não há valor de antes", () => {
     const c = contrato({ valorCentavos: 10_463, reajusteDoRetrato: "2026-11-24", reajustePct: null });
     expect(valorDeAntes(c)).toHaveProperty("motivo");
+  });
+});
+
+describe("a fatura anterior (o 1858: \"a diferença entre o valor de fatura anterior e o atual\")", () => {
+  /**
+   * O caso real: a sala foi faturada a R$ 4.000 em outubro, o contrato passou a
+   * R$ 5.800 antes do lote de 23/10 e a R$ 6.065,64 com o IPCA. O lote veio
+   * antes do retrato, então a véspera é a calculada do percentual (R$ 5.800).
+   */
+  const sala = contrato({
+    contratoId: 10378,
+    clienteId: 1858,
+    leva: "2026-11",
+    fidelidade: "2026-11-04",
+    valorCentavos: 606_564,
+    valorAtualCentavos: 606_564,
+    reajusteDoRetrato: "2026-10-23",
+    reajusteEm: "2026-10-23",
+    reajustePct: 4.58,
+  });
+  const outubro = cobranca({
+    id: 31275,
+    clienteId: 1858,
+    pagaEm: "2026-10-05",
+    valorPagoCentavos: 408_900,
+    vendas: [
+      { id: 1, contratoId: 10378, valorCentavos: 400_000 },
+      { id: 2, contratoId: 10441, valorCentavos: 8_900 },
+    ],
+  });
+  const novembro = cobranca({
+    id: 32378,
+    clienteId: 1858,
+    pagaEm: "2026-11-01",
+    valorPagoCentavos: 615_872,
+    vendas: [
+      { id: 3, contratoId: 10378, valorCentavos: 606_564 },
+      { id: 4, contratoId: 10441, valorCentavos: 9_308 },
+    ],
+  });
+
+  it("o valor de antes é o da venda do contrato na última fatura paga antes do lote", () => {
+    expect(valorDeAntes(sala, [outubro, novembro])).toEqual({
+      centavos: 400_000,
+      origem: "fatura",
+      cobrancaAnteriorId: 31275,
+    });
+  });
+
+  it("a comissão é sobre a diferença para a fatura anterior, não para a véspera do lote", () => {
+    const r = apurarComissao({ mes: "2026-11", contratos: [sala], cobrancas: [outubro, novembro] });
+    expect(r.linhas[0]).toMatchObject({
+      anteriorCentavos: 400_000,
+      origemDoAnterior: "fatura",
+      cobrancaAnteriorId: 31275,
+      diferencaCentavos: 206_564,
+      comissaoCentavos: TETO_PADRAO_CENTAVOS,
+    });
+  });
+
+  it("a fatura paga depois do lote não é a anterior: vale a última paga ANTES dele", () => {
+    const setembro = cobranca({
+      id: 30000,
+      clienteId: 1858,
+      pagaEm: "2026-09-05",
+      vendas: [{ id: 5, contratoId: 10378, valorCentavos: 390_000 }],
+    });
+    const atrasada = { ...outubro, id: 31999, pagaEm: "2026-10-28" };
+    expect(valorDeAntes(sala, [setembro, atrasada, novembro])).toMatchObject({
+      centavos: 390_000,
+      cobrancaAnteriorId: 30000,
+    });
+  });
+
+  it("entre as anteriores ao lote, vale a mais recente", () => {
+    const setembro = cobranca({
+      id: 30000,
+      clienteId: 1858,
+      pagaEm: "2026-09-05",
+      vendas: [{ id: 5, contratoId: 10378, valorCentavos: 390_000 }],
+    });
+    expect(valorDeAntes(sala, [outubro, setembro])).toMatchObject({ centavos: 400_000, cobrancaAnteriorId: 31275 });
+  });
+
+  it("cobrança de outro cliente, ou sem venda deste contrato, não é a fatura anterior", () => {
+    const deOutro = { ...outubro, clienteId: 77 };
+    const semEste = { ...outubro, vendas: [{ id: 2, contratoId: 10441, valorCentavos: 8_900 }] };
+    expect(valorDeAntes(sala, [deOutro, semEste])).toMatchObject({ origem: "deduzido", centavos: 580_000 });
+  });
+
+  it("a mais recente sem um valor só e legível não vira palpite: volta à véspera do lote", () => {
+    const duasVendas = {
+      ...outubro,
+      vendas: [
+        { id: 1, contratoId: 10378, valorCentavos: 400_000 },
+        { id: 9, contratoId: 10378, valorCentavos: 200_000 },
+      ],
+    };
+    const semValor = { ...outubro, vendas: [{ id: 1, contratoId: 10378, valorCentavos: null }] };
+    const zerada = { ...outubro, vendas: [{ id: 1, contratoId: 10378, valorCentavos: 0 }] };
+    for (const cob of [duasVendas, semValor, zerada]) {
+      expect(valorDeAntes(sala, [cob])).toMatchObject({ origem: "deduzido", cobrancaAnteriorId: null });
+    }
+  });
+
+  it("duas vendas do contrato no MESMO valor na fatura anterior valem esse valor", () => {
+    const doisMeses = {
+      ...outubro,
+      vendas: [
+        { id: 1, contratoId: 10378, valorCentavos: 400_000 },
+        { id: 9, contratoId: 10378, valorCentavos: 400_000 },
+      ],
+    };
+    expect(valorDeAntes(sala, [doisMeses])).toMatchObject({ centavos: 400_000, origem: "fatura" });
+  });
+
+  it("a fatura antiga paga depois do lote, no valor da fatura anterior, continua aguardando", () => {
+    const antigaAtrasada = { ...outubro, id: 31999, pagaEm: "2026-11-10" };
+    const r = apurarComissao({ mes: "2026-11", contratos: [sala], cobrancas: [outubro, antigaAtrasada] });
+    expect(r.linhas).toHaveLength(0);
+    expect(r.conferir).toHaveLength(0);
+    expect(r.aguardando).toHaveLength(1);
+  });
+});
+
+describe("pago por cobrança sem venda ligada (o 2125)", () => {
+  /** Anual da leva de novembro, reajustado em 23/10; pago por cobrança avulsa, sem produto. */
+  const anual = contrato({
+    contratoId: 3008,
+    clienteId: 2125,
+    leva: "2026-11",
+    fidelidade: "2026-11-29",
+    periodicidade: "yearly",
+    valorCentavos: 109_877,
+    valorAtualCentavos: 109_877,
+    reajusteDoRetrato: "2026-10-23",
+    reajusteEm: "2026-10-23",
+    reajustePct: 4.58,
+  });
+  const avulsa = cobranca({
+    id: 33539,
+    clienteId: 2125,
+    tipo: "loose",
+    pagaEm: "2026-12-08",
+    valorCentavos: 109_877,
+    valorPagoCentavos: 109_877,
+    semVendaLigada: true,
+    vendas: [],
+  });
+
+  it("no valor exato do contrato renovado, é o pagamento", () => {
+    const r = apurarComissao({ mes: "2026-12", contratos: [anual], cobrancas: [avulsa] });
+    expect(r.linhas).toHaveLength(1);
+    // 1.098,77 − 1.050,65 = 48,12 ÷ 12 = 4,01 — a linha da planilha de dezembro.
+    expect(r.linhas[0]).toMatchObject({ cobrancaId: 33539, pagoSemVenda: true, comissaoCentavos: 401 });
+  });
+
+  it("com juros, vale o valor da cobrança, não o pago", () => {
+    const comJuros = { ...avulsa, valorPagoCentavos: 112_000 };
+    const r = apurarComissao({ mes: "2026-12", contratos: [anual], cobrancas: [comJuros] });
+    expect(r.linhas).toHaveLength(1);
+  });
+
+  it("paga em outro mês conta lá", () => {
+    const r = apurarComissao({ mes: "2026-11", contratos: [anual], cobrancas: [avulsa] });
+    expect(r.linhas).toHaveLength(0);
+    expect(r.pagosEmOutroMes).toBe(1);
+  });
+
+  it("em outro valor não é o pagamento: uma pessoa confere", () => {
+    const outroValor = { ...avulsa, valorCentavos: 30_000, valorPagoCentavos: 30_000 };
+    const r = apurarComissao({ mes: "2026-12", contratos: [anual], cobrancas: [outroValor] });
+    expect(r.linhas).toHaveLength(0);
+    expect(r.conferir).toHaveLength(1);
+    expect(r.conferir[0].motivo).toContain("33539");
+  });
+
+  it("antes do lote não é o pagamento do ciclo novo", () => {
+    const antes = { ...avulsa, pagaEm: "2026-10-20" };
+    const r = apurarComissao({ mes: "2026-10", contratos: [anual], cobrancas: [antes] });
+    expect(r.linhas).toHaveLength(0);
+  });
+
+  it("com vendas que não foram lidas (não é 'sem venda'), não conta pelo valor", () => {
+    const naoLidas = { ...avulsa, semVendaLigada: false };
+    const r = apurarComissao({ mes: "2026-12", contratos: [anual], cobrancas: [naoLidas] });
+    expect(r.linhas).toHaveLength(0);
+  });
+
+  it("dois contratos do cliente no mesmo valor: a cobrança não diz qual é, uma pessoa confere", () => {
+    const outro = { ...anual, contratoId: 3009 };
+    const r = apurarComissao({ mes: "2026-12", contratos: [anual, outro], cobrancas: [avulsa] });
+    expect(r.linhas).toHaveLength(0);
+    expect(r.conferir).toHaveLength(2);
+  });
+
+  it("o contrato do mesmo valor que JÁ pagou pela venda não disputa a cobrança", () => {
+    const outro = { ...anual, contratoId: 3009 };
+    const pelaVenda = cobranca({
+      id: 33000,
+      clienteId: 2125,
+      pagaEm: "2026-12-01",
+      valorPagoCentavos: 109_877,
+      vendas: [{ id: 7, contratoId: 3009, valorCentavos: 109_877 }],
+    });
+    const r = apurarComissao({ mes: "2026-12", contratos: [anual, outro], cobrancas: [avulsa, pelaVenda] });
+    expect(r.linhas.map((l) => [l.contratoId, l.pagoSemVenda])).toEqual([
+      [3009, false],
+      [3008, true],
+    ]);
+  });
+
+  it("a cobrança usada por um contrato não é pista do outro contrato do cliente", () => {
+    const mensal = contrato({ contratoId: 4000, clienteId: 2125 });
+    const r = apurarComissao({ mes: "2026-12", contratos: [anual, mensal], cobrancas: [avulsa] });
+    expect(r.linhas).toHaveLength(1);
+    expect(r.conferir).toHaveLength(0);
+    expect(r.aguardando.map((a) => a.contratoId)).toEqual([4000]);
+  });
+
+  it("cobrança de R$ 0 não é pista de pagamento (o 2252)", () => {
+    const zerada = cobranca({ valorCentavos: 0, valorPagoCentavos: null, vendas: [] });
+    const r = apurarComissao({ mes: "2026-12", contratos: [contrato()], cobrancas: [zerada] });
+    expect(r.conferir).toHaveLength(0);
+    expect(r.aguardando).toHaveLength(1);
   });
 });
 

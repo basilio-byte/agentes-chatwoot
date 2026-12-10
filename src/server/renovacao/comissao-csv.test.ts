@@ -81,6 +81,38 @@ describe("planilha da comissão", () => {
     expect(linha).toContain(";10;200;50;Sala 02 Mensal;2026-12;Mensal;100,00;Contrato anterior (troca de contrato);120,00;20,00;20,00;");
   });
 
+  it("diz de qual fatura saiu o valor anterior, e quando o pagamento veio sem venda", () => {
+    const r = apurarComissao({
+      mes: "2026-12",
+      contratos: [{ ...contrato, periodicidade: "monthly", valorCentavos: 10_000, valorAtualCentavos: 10_463 }],
+      cobrancas: [
+        {
+          id: 4000,
+          empresaId: 3,
+          clienteId: 10,
+          tipo: "contractual",
+          pagaEm: "2026-10-05",
+          valorPagoCentavos: 9_000,
+          vendas: [{ id: 800, contratoId: 100, valorCentavos: 9_000 }],
+        },
+        {
+          id: 5100,
+          empresaId: 3,
+          clienteId: 10,
+          tipo: "loose",
+          pagaEm: "2026-12-08",
+          valorPagoCentavos: 10_463,
+          valorCentavos: 10_463,
+          semVendaLigada: true,
+          vendas: [],
+        },
+      ],
+    });
+    const linha = comissaoParaCsv(r).split("\r\n")[1];
+    expect(linha).toContain(";90,00;Fatura anterior ao reajuste (cobrança 4000);104,63;14,63;14,63;");
+    expect(linha).toContain(";5100;2026-12-08;Paga por cobrança sem venda ligada, no valor exato do contrato renovado");
+  });
+
   it("o arquivo leva o mês no nome", () => {
     expect(nomeDaPlanilhaDaComissao("2026-12")).toBe("comissao-de-renovacao-2026-12.csv");
   });

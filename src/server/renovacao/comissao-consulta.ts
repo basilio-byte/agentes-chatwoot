@@ -92,7 +92,7 @@ export async function lerComissao(mes: string): Promise<ComissaoDaTela> {
   const contratos: ContratoDaComissao[] = retratos.map(({ lidoEm: _lidoEm, ...r }) => r);
 
   const cobrancas: CobrancaDaComissao[] = gravadas.map((g) => {
-    const lida = (g.cobranca ?? {}) as { tipo?: unknown; valorPagoCentavos?: unknown };
+    const lida = (g.cobranca ?? {}) as { tipo?: unknown; valorPagoCentavos?: unknown; vendasIds?: unknown };
     return {
       id: g.cobrancaId,
       empresaId: g.empresaId,
@@ -100,6 +100,9 @@ export async function lerComissao(mes: string): Promise<ComissaoDaTela> {
       tipo: typeof lida.tipo === "string" ? lida.tipo : null,
       pagaEm: g.quitadaEm,
       valorPagoCentavos: inteiro(lida.valorPagoCentavos) ?? g.valorCentavos,
+      valorCentavos: g.valorCentavos,
+      // Só "sem venda" quando o Conexa disse que não há nenhuma: lista ausente não é lista vazia.
+      semVendaLigada: Array.isArray(lida.vendasIds) && lida.vendasIds.length === 0,
       vendas: vendasGravadas(g.itens),
     };
   });

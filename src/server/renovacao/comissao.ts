@@ -28,8 +28,13 @@ import { diferencaMensal, MESES_POR_PERIODICIDADE } from "./regras";
  * - a fatura ANTIGA paga depois do lote não é renovação: "realmente ele não
  *   renovou" — fica em "aguardando", não em "conferir" (`pistasDePagamento`);
  * - TROCA de contrato conta como renovação: "conta como tal" (`trocasDoMes`);
- * - o valor de antes é o da véspera do lote (`valorDeAntes`): no 1858 ele
- *   ajustou a planilha para isso.
+ * - o valor de antes é o da FATURA ANTERIOR (`valorDeAntes`, resposta de
+ *   10/12/2026 sobre o 1858): "pegar a diferença entre o valor de fatura
+ *   anterior e o atual". Eu tinha lido o "ajustado" de 02/12 como "a véspera do
+ *   lote", e não era.
+ *
+ * E a cobrança SEM venda ligada no valor exato do contrato renovado é o
+ * pagamento dele (`pagamentoPeloValor`, o 2125 em dezembro/2026).
  */
 
 /** Teto por contrato, em centavos, quando a unidade não tem um próprio. */
@@ -120,11 +125,21 @@ export type CobrancaDaComissao = {
   /** `AAAA-MM-DD`; nulo = não paga. */
   pagaEm: string | null;
   valorPagoCentavos: number | null;
+  /** O valor da cobrança, sem juros nem multa. Nulo = não lido. */
+  valorCentavos?: number | null;
+  /**
+   * A cobrança não tem venda NENHUMA no Conexa (`vendasIds` vazio): foi criada
+   * à mão, sem produto. Diferente de "tem vendas que não foram lidas".
+   */
+  semVendaLigada?: boolean;
   vendas: VendaDaCobranca[];
 };
 
-/** De onde saiu o valor de antes: o retrato do lote, o percentual, ou o contrato trocado. */
-export type OrigemDoAnterior = "retrato" | "deduzido" | "troca";
+/**
+ * De onde saiu o valor de antes: a fatura anterior ao reajuste, o retrato do
+ * lote, o percentual, ou o contrato trocado.
+ */
+export type OrigemDoAnterior = "fatura" | "retrato" | "deduzido" | "troca";
 
 export type LinhaDaComissao = {
   contratoId: number;
@@ -137,6 +152,8 @@ export type LinhaDaComissao = {
   periodicidade: string | null;
   anteriorCentavos: number;
   origemDoAnterior: OrigemDoAnterior;
+  /** Com a origem "fatura": a cobrança de onde saiu o valor de antes. */
+  cobrancaAnteriorId: number | null;
   /** Na troca: o contrato que acabou, e o plano dele. */
   contratoAnteriorId: number | null;
   planoAnterior: string | null;
@@ -151,6 +168,11 @@ export type LinhaDaComissao = {
   tetoAplicado: boolean;
   cobrancaId: number;
   pagaEm: string;
+  /**
+   * A cobrança que pagou não tem venda ligada: o pagamento foi reconhecido pelo
+   * valor exato do contrato renovado (`pagamentoPeloValor`).
+   */
+  pagoSemVenda: boolean;
   empresaId: number;
 };
 
@@ -258,15 +280,75 @@ export function reajusteDoCiclo(c: Pick<ContratoDaComissao, "reajusteEm" | "fide
 }
 
 /**
- * O valor de antes do lote deste ciclo.
+ * A FATURA ANTERIOR ao reajuste: a última cobrança paga ANTES do lote deste
+ * ciclo que traz a venda deste contrato. O valor é o da venda dele nela (com
+ * mais de uma venda do contrato na mesma cobrança, só se todas tiverem o mesmo
+ * valor).
  *
- * - O retrato CONGELADO no lote é o valor exato da véspera (`loteChegou`).
- *   Vale também quando o contrato foi renegociado no ano: o de antes é o da
- *   véspera do lote, não o de um ano atrás (no 1858, o Laércio ajustou a
- *   planilha para isso em 02/12/2026).
- * - Quando o lote veio antes de o retrato existir (a leva de novembro/2026), o
- *   valor de antes é CALCULADO do percentual (valor ÷ (1 + %)), a mesma conta
- *   da aba da leva (`valorAnterior`).
+ * "Antes do lote" é pela data do pagamento, e é de propósito: a fatura gerada
+ * antes do lote e paga depois dele também é do ciclo anterior, mas a régua do
+ * pagamento é que separa, sem depender de quando cada cobrança foi gerada. O
+ * preço é olhar uma fatura mais para trás, que tem o mesmo valor a não ser que o
+ * contrato tenha mudado entre as duas.
+ *
+ * Nula quando não há (as cobranças só são guardadas desde 05/10/2026: no plano
+ * anual, a fatura de um ano atrás não está aqui até outubro/2027), ou quando a
+ * mais recente não tem um valor só e legível, maior que zero: aí vale o retrato,
+ * e não uma fatura mais velha.
+ */
+export function faturaAnterior(
+  c: Pick<ContratoDaComissao, "contratoId" | "clienteId" | "reajusteEm">,
+  cobrancas: CobrancaDaComissao[],
+): { centavos: number; cobrancaId: number } | null {
+  if (!c.reajusteEm) return null;
+  let ultima: CobrancaDaComissao | null = null;
+  for (const cob of cobrancas) {
+    if (cob.clienteId !== c.clienteId || !cob.pagaEm || cob.pagaEm >= c.reajusteEm) continue;
+    if (!cob.vendas.some((v) => v.contratoId === c.contratoId)) continue;
+    if (
+      ultima &&
+      (cob.pagaEm < (ultima.pagaEm as string) || (cob.pagaEm === ultima.pagaEm && cob.id < ultima.id))
+    ) {
+      continue;
+    }
+    ultima = cob;
+  }
+  if (!ultima) return null;
+  const valores = new Set(
+    ultima.vendas.filter((v) => v.contratoId === c.contratoId).map((v) => v.valorCentavos),
+  );
+  const [valor] = [...valores];
+  if (valores.size !== 1 || valor === null || valor <= 0) return null;
+  return { centavos: valor, cobrancaId: ultima.id };
+}
+
+/**
+ * O valor da véspera do lote, sem olhar fatura: o retrato congelado, ou o
+ * calculado do percentual. É o que a tela da leva mostra como "Valor Anterior".
+ */
+function valorDaVesperaDoLote(c: ContratoDaComissao): number | null {
+  if (loteChegou(c)) return c.valorCentavos;
+  if (loteAnteriorAoRetrato(c)) {
+    const centavos = Math.round(c.valorAtualCentavos / (1 + (c.reajustePct as number) / 100));
+    if (centavos > 0) return centavos;
+  }
+  return null;
+}
+
+/**
+ * O valor de antes deste ciclo, na ordem:
+ *
+ * 1. **A fatura anterior ao lote** (`faturaAnterior`). Resposta do Laércio em
+ *    10/12/2026 sobre o 1858: "pegar a diferença entre o valor de fatura
+ *    anterior e o atual". Ela e a véspera do lote só divergem quando o contrato
+ *    mudou de valor entre a última fatura e o lote — que é a renovação
+ *    negociada: a sala do 1858 foi faturada a R$ 4.000 em outubro, passou a
+ *    R$ 5.800 antes do lote e a R$ 6.065,64 com o IPCA. Pela véspera, a
+ *    diferença seria só o IPCA.
+ * 2. O retrato CONGELADO no lote (`loteChegou`), quando a fatura anterior não
+ *    está guardada.
+ * 3. Com o lote anterior ao retrato (a leva de novembro/2026), o valor
+ *    CALCULADO do percentual (valor ÷ (1 + %)), a mesma conta da aba da leva.
  *
  * ⚠ A propagação exige que a ida e volta feche no centavo (`comValorDeduzido`),
  * porque compara o resultado com o valor escrito na tarefa. Aqui essa exigência
@@ -275,14 +357,18 @@ export function reajusteDoCiclo(c: Pick<ContratoDaComissao, "reajusteEm" | "fide
  */
 export function valorDeAntes(
   c: ContratoDaComissao,
-): { centavos: number; origem: OrigemDoAnterior } | { motivo: string } {
+  cobrancas: CobrancaDaComissao[] = [],
+):
+  | { centavos: number; origem: OrigemDoAnterior; cobrancaAnteriorId: number | null }
+  | { motivo: string } {
   if (!reajusteDoCiclo(c)) return { motivo: "o lote de reajuste deste ciclo ainda não veio" };
-  if (loteChegou(c)) return { centavos: c.valorCentavos, origem: "retrato" };
-  if (loteAnteriorAoRetrato(c)) {
-    const centavos = Math.round(c.valorAtualCentavos / (1 + (c.reajustePct as number) / 100));
-    if (centavos > 0) return { centavos, origem: "deduzido" };
+  const fatura = faturaAnterior(c, cobrancas);
+  if (fatura) return { centavos: fatura.centavos, origem: "fatura", cobrancaAnteriorId: fatura.cobrancaId };
+  const vespera = valorDaVesperaDoLote(c);
+  if (vespera !== null) {
+    return { centavos: vespera, origem: loteChegou(c) ? "retrato" : "deduzido", cobrancaAnteriorId: null };
   }
-  return { motivo: "sem o valor de antes do reajuste (nem retrato de antes do lote, nem percentual)" };
+  return { motivo: "sem o valor de antes do reajuste (nem fatura anterior, nem retrato de antes do lote, nem percentual)" };
 }
 
 /** O teto do contrato, pela unidade da cobrança que pagou. */
@@ -348,27 +434,95 @@ export function pagamentoDoCiclo(
  *
  * ⚠ **A fatura ANTIGA não é pista** (resposta do Laércio, 02/12/2026, sobre o
  * 5010: "realmente ele não renovou e eu tirei da lista"). A venda dele no valor
- * de antes do lote prova que é o ciclo anterior: o contrato fica em
- * "aguardando", com o motivo dizendo isso, e não em "conferir".
+ * de antes — o da fatura anterior ou o da véspera do lote — prova que é o ciclo
+ * anterior: o contrato fica em "aguardando", com o motivo dizendo isso, e não em
+ * "conferir".
+ *
+ * A cobrança SEM venda nenhuma no Conexa também é pista, de qualquer tipo (o
+ * 2125 em dezembro/2026 pagou a renovação anual por uma cobrança avulsa sem
+ * produto). No valor exato do contrato, ela nem chega aqui: é o pagamento
+ * (`pagamentoPeloValor`).
+ *
+ * Cobrança de R$ 0 não é pista: não pagou nada.
  */
 export function pistasDePagamento(
   c: ContratoDaComissao,
   cobrancas: CobrancaDaComissao[],
   mes: string,
 ) {
-  const antes = valorDeAntes(c);
-  const valorAntigo = "centavos" in antes ? antes.centavos : null;
+  const antigos = new Set<number>();
+  const antes = valorDeAntes(c, cobrancas);
+  if ("centavos" in antes) antigos.add(antes.centavos);
+  const vespera = reajusteDoCiclo(c) ? valorDaVesperaDoLote(c) : null;
+  if (vespera !== null) antigos.add(vespera);
   const ehAntiga = (v: VendaDaCobranca) =>
-    v.valorCentavos !== null && valorAntigo !== null && Math.abs(v.valorCentavos - valorAntigo) <= 1;
+    v.valorCentavos !== null && [...antigos].some((a) => Math.abs((v.valorCentavos as number) - a) <= 1);
 
   return cobrancas.filter((cob) => {
     if (cob.clienteId !== c.clienteId || !cob.pagaEm) return false;
     if (mesDaComissao(cob.pagaEm) !== mes || cob.pagaEm < (c.reajusteEm ?? "")) return false;
+    if (cob.valorCentavos === 0) return false;
     const doContrato = cob.vendas.filter((v) => v.contratoId === c.contratoId);
     if (doContrato.length) return !doContrato.every(ehAntiga);
+    if (cob.semVendaLigada) return true;
     const temContrato = cob.vendas.some((v) => v.contratoId !== null);
     return (cob.tipo ?? "").toLowerCase() === "contractual" && !temContrato;
   });
+}
+
+/**
+ * O pagamento reconhecido pelo VALOR, quando a cobrança não traz venda nenhuma.
+ *
+ * O 2125 (dezembro/2026) pagou a renovação anual, R$ 1.098,77, por uma cobrança
+ * avulsa criada à mão, sem produto: a régua de sempre (`pagamentoDoCiclo`)
+ * procura a venda do contrato e não acha nada, e o contrato ficava em
+ * "aguardando" com a renovação paga. Conta como o pagamento quando:
+ *
+ * - a cobrança não tem venda NENHUMA no Conexa (`semVendaLigada`): cobrança com
+ *   vendas que não foram lidas não entra;
+ * - foi paga depois do lote deste ciclo;
+ * - o valor dela (sem juros) é o do contrato renovado, com a folga de um
+ *   centavo do arredondamento do Conexa;
+ * - e é o ÚNICO contrato reajustado e ainda não pago do cliente nesse valor: o
+ *   (5051) tem quatro contratos iguais, e uma cobrança só não diz qual é.
+ *
+ * Só para a comissão. O fechamento no pagamento (`pagouOCicloNovo`) continua
+ * exigindo a venda: lá o erro manda ao cliente o e-mail de "cliente renovado".
+ */
+export function pagamentoPeloValor(
+  c: ContratoDaComissao,
+  cobrancas: CobrancaDaComissao[],
+  /** Os contratos do mesmo cliente que disputam a cobrança (reajustados, sem pagamento pela venda). */
+  concorrentes: ContratoDaComissao[],
+): { cobrancaId: number; pagaEm: string; empresaId: number } | null {
+  if (!c.reajusteEm) return null;
+  const mesmoValor = (cob: CobrancaDaComissao, outro: ContratoDaComissao) =>
+    cob.valorCentavos != null && Math.abs(cob.valorCentavos - outro.valorAtualCentavos) <= 1;
+
+  const candidatas = cobrancas
+    .filter(
+      (cob) =>
+        cob.clienteId === c.clienteId &&
+        cob.semVendaLigada === true &&
+        !!cob.pagaEm &&
+        cob.pagaEm >= (c.reajusteEm as string) &&
+        mesmoValor(cob, c),
+    )
+    .sort((a, b) => (a.pagaEm as string).localeCompare(b.pagaEm as string) || a.id - b.id);
+
+  for (const cob of candidatas) {
+    const disputa = concorrentes.filter(
+      (o) =>
+        o.contratoId !== c.contratoId &&
+        o.clienteId === c.clienteId &&
+        !!o.reajusteEm &&
+        (cob.pagaEm as string) >= o.reajusteEm &&
+        mesmoValor(cob, o),
+    );
+    if (disputa.length) return null;
+    return { cobrancaId: cob.id, pagaEm: cob.pagaEm as string, empresaId: cob.empresaId };
+  }
+  return null;
 }
 
 function pendente(c: ContratoDaComissao, motivo: string): ContratoPendente {
@@ -514,7 +668,7 @@ export function trocasNaRenovacao(entrada: {
     }
 
     const pago = `trocado pelo contrato ${novo.contratoId}, pago em ${dia(pagaEm)} (cobrança ${cobrancaId})`;
-    const antes = valorDeAntes(antigo);
+    const antes = valorDeAntes(antigo, cobrancas);
     const anteriorCentavos =
       "centavos" in antes ? antes.centavos : reajusteDoCiclo(antigo) ? null : antigo.valorAtualCentavos;
     if (anteriorCentavos === null) {
@@ -543,6 +697,7 @@ export function trocasNaRenovacao(entrada: {
       periodicidade,
       anteriorCentavos,
       origemDoAnterior: "troca",
+      cobrancaAnteriorId: "centavos" in antes ? antes.cobrancaAnteriorId : null,
       contratoAnteriorId: antigo.contratoId,
       planoAnterior: antigo.plano,
       atualCentavos: novo.valorCentavos!,
@@ -554,6 +709,7 @@ export function trocasNaRenovacao(entrada: {
       tetoAplicado: diferencaCentavos > tetoCentavos,
       cobrancaId,
       pagaEm,
+      pagoSemVenda: false,
       empresaId,
     });
   }
@@ -646,6 +802,9 @@ export function apurarComissao(entrada: {
   let semReajusteDoCiclo = 0;
   const empresaDa = new Map(cobrancas.map((c) => [c.id, c.empresaId]));
 
+  // 1ª passada: quem pagou o ciclo novo, pela venda (a régua de sempre).
+  type Avaliado = { c: ContratoDaComissao; pagamento: ReturnType<typeof pagamentoDoCiclo> };
+  const avaliados: Avaliado[] = [];
   for (const c of naJanela) {
     if (trocas.explicados.has(c.contratoId)) continue;
     // Contrato de R$ 0 (cortesia, plano antigo zerado) não renova nada.
@@ -654,10 +813,23 @@ export function apurarComissao(entrada: {
       semReajusteDoCiclo++;
       continue;
     }
+    avaliados.push({ c, pagamento: pagamentoDoCiclo(c, cobrancas) });
+  }
 
-    const pagamento = pagamentoDoCiclo(c, cobrancas);
-    if (!pagamento.pagou) {
-      const pistas = pistasDePagamento(c, cobrancas, mes);
+  // 2ª passada: sem a venda, o pagamento pelo valor exato. Disputam a cobrança
+  // os contratos do cliente que ficaram sem pagamento pela venda.
+  const semVenda = avaliados.filter((a) => !a.pagamento.pagou).map((a) => a.c);
+  const peloValor = new Map<number, { cobrancaId: number; pagaEm: string; empresaId: number }>();
+  for (const c of semVenda) {
+    const p = pagamentoPeloValor(c, cobrancas, semVenda);
+    if (p) peloValor.set(c.contratoId, p);
+  }
+  const usadas = new Set([...peloValor.values()].map((p) => p.cobrancaId));
+
+  for (const { c, pagamento } of avaliados) {
+    const porValor = peloValor.get(c.contratoId);
+    if (!pagamento.pagou && !porValor) {
+      const pistas = pistasDePagamento(c, cobrancas, mes).filter((p) => !usadas.has(p.id));
       const encerrado = ativo && !ativo.has(c.contratoId) ? "o contrato não está mais ativo no Conexa; " : "";
       if (pistas.length) {
         const ids = pistas.map((p) => p.id).join(", ");
@@ -668,13 +840,15 @@ export function apurarComissao(entrada: {
       continue;
     }
 
-    const { evidencia } = pagamento;
+    const evidencia = pagamento.pagou
+      ? { cobrancaId: pagamento.evidencia.cobrancaId, pagaEm: pagamento.evidencia.pagaEm }
+      : { cobrancaId: porValor!.cobrancaId, pagaEm: porValor!.pagaEm };
     if (mesDaComissao(evidencia.pagaEm) !== mes) {
       pagosEmOutroMes++;
       continue;
     }
 
-    const antes = valorDeAntes(c);
+    const antes = valorDeAntes(c, cobrancas);
     if ("motivo" in antes) {
       conferir.push(pendente(c, `pago em ${dia(evidencia.pagaEm)} (cobrança ${evidencia.cobrancaId}), mas ${antes.motivo}`));
       continue;
@@ -696,6 +870,7 @@ export function apurarComissao(entrada: {
       periodicidade: c.periodicidade,
       anteriorCentavos: antes.centavos,
       origemDoAnterior: antes.origem,
+      cobrancaAnteriorId: antes.cobrancaAnteriorId,
       contratoAnteriorId: null,
       planoAnterior: null,
       atualCentavos: c.valorAtualCentavos,
@@ -707,6 +882,7 @@ export function apurarComissao(entrada: {
       tetoAplicado: diferencaCentavos > tetoCentavos,
       cobrancaId: evidencia.cobrancaId,
       pagaEm: evidencia.pagaEm,
+      pagoSemVenda: !pagamento.pagou,
       empresaId,
     });
   }

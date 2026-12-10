@@ -2787,8 +2787,8 @@ incluídas no dash"*. Aba **Comissão** em `/renovacoes`, planilha em
 `/api/renovacoes/comissao?mes=AAAA-MM` e `ver_comissao_de_renovacao` no MCP — a MESMA
 apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
 
-- **As regras são do Laércio** (prints de 01 e 02/12/2026): base = valor renovado menos o
-  valor de antes do lote, **por mês** (`diferencaMensal`: anual ÷ 12, semestral ÷ 6);
+- **As regras são do Laércio** (prints de 01, 02 e 10/12/2026): base = valor renovado menos
+  o da **fatura anterior** ao reajuste, **por mês** (`diferencaMensal`: anual ÷ 12, semestral ÷ 6);
   **teto de R$ 500 por CONTRATO** (R$ 1.000 na unidade da One); só conta o que foi
   **pago, no mês do pagamento** — inadimplência, churn e negativado não descontam, só
   não somam; **levas de M−3 a M+1** (a atrasada e a adiantada); **50% Pedro, 50%
@@ -2801,7 +2801,15 @@ apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
   meses antes do mês); os contratos ativos de hoje e o nome são a foto da conferência de
   datas (`ConferenciaDeData`).
 - **"Pago" é a régua do fechamento no pagamento** (`pagouOCicloNovo`): a primeira cobrança
-  depois do lote com a venda DESTE contrato no valor reajustado. ⚠ **Com um centavo de
+  depois do lote com a venda DESTE contrato no valor reajustado. ⚠ **Com uma exceção só da
+  comissão** (`pagamentoPeloValor`, 10/12/2026): a cobrança SEM venda nenhuma no Conexa
+  (`vendasIds` vazio, criada à mão), paga depois do lote, no valor EXATO do contrato
+  renovado (o da cobrança, sem juros; folga de um centavo), quando só um contrato
+  reajustado e não pago do cliente bate. Foi o 2125: renovação anual de R$ 1.098,77 paga
+  por cobrança avulsa sem produto, que ficava em `aguardando` com o Laércio marcando
+  "PG OK". Cobrança com vendas não lidas não entra; dois contratos no mesmo valor (o
+  `(5051)` tem quatro) vão para `conferir`. O fechamento NÃO usa esta exceção: lá o erro
+  manda o e-mail de "cliente renovado". ⚠ **Com um centavo de
   folga** (`FOLGA_DE_UM_CENTAVO`, em `fechamento.ts`, a mesma para os dois): o Conexa
   gera a venda do ciclo novo arredondada diferente do contrato (R$ 139,65 de venda para
   R$ 139,66 de contrato, medido em 02/12). Com meio centavo, a comissão mandava esses
@@ -2813,20 +2821,41 @@ apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
   fidelidade. Medido no retrato: os do ciclo caem de 7 a 68 dias antes; os do ano
   passado, a 288 ou mais. Sem a régua, o contrato cujo lote ainda não veio carregaria o
   reajuste do ano anterior e o primeiro pagamento guardado viraria renovação.
-- **Valor de antes:** o retrato congelado no lote; com o lote anterior ao retrato (a leva
-  de novembro/2026), calculado do percentual, como a aba da leva. ⚠ Sem a exigência de
-  a ida e volta fechar no centavo que a propagação tem: lá ela protege a comparação com
-  o valor escrito na tarefa; aqui só jogava contratos pagos para "conferir".
+- **Valor de antes** (`valorDeAntes`), nesta ordem:
+  1. **A fatura anterior** (`faturaAnterior`, resposta do Laércio em 10/12/2026 sobre o
+     1858: *"pegar a diferença entre o valor de fatura anterior e o atual"*): a venda
+     deste contrato na última cobrança paga ANTES do lote. "Antes" é pela data do
+     pagamento: a fatura gerada antes do lote e paga depois também é do ciclo anterior,
+     mas olhar uma mais para trás dá o mesmo valor, salvo mudança de contrato entre as
+     duas. Duas vendas do contrato com valores diferentes, valor ilegível ou zero na mais
+     recente: vale o retrato, nunca uma fatura mais velha.
+     ⚠ Ela e a véspera do lote só divergem quando o contrato mudou de valor entre a
+     última fatura e o lote — a renovação negociada. A sala do 1858 foi faturada a
+     R$ 4.000 em outubro, passou a R$ 5.800 antes do lote e a R$ 6.065,64 com o IPCA:
+     pela véspera, a comissão era só o IPCA (R$ 265,64); pela fatura, o teto. Medido em
+     10/12: em novembro e dezembro, a fatura bateu com a véspera em todos os outros
+     contratos (um teve um centavo de diferença, o arredondamento do percentual).
+  2. O retrato congelado no lote, quando a fatura não está guardada (`CobrancaFiscal`
+     só existe desde 05/10/2026: no anual e no semestral, até completar um ciclo).
+  3. Com o lote anterior ao retrato (a leva de novembro/2026), calculado do
+     percentual, como a aba da leva. ⚠ Sem a exigência de a ida e volta fechar no
+     centavo que a propagação tem: lá ela protege a comparação com o valor escrito na
+     tarefa; aqui só jogava contratos pagos para "conferir".
 - **Três listas além da que conta:** `conferir` (o que a regra não decide sozinha:
   cobrança do mês com a venda do contrato sem valor legível ou num valor que não é nem o
-  novo nem o de antes, contratual sem venda ligada, falta o valor de antes, ou troca
-  ambígua — uma pessoa decide), `aguardando` (reajustado sem o ciclo novo pago; o motivo
-  diz quando o contrato já não está ativo) e a contagem dos pagos em outro mês. Contrato
-  de R$ 0 não entra em nenhuma.
+  novo nem o de antes, contratual sem venda ligada, cobrança sem venda nenhuma fora do
+  valor exato, falta o valor de antes, ou troca ambígua — uma pessoa decide),
+  `aguardando` (reajustado sem o ciclo novo pago; o motivo diz quando o contrato já não
+  está ativo) e a contagem dos pagos em outro mês. Contrato de R$ 0 não entra em
+  nenhuma, e cobrança de R$ 0 não é pista de pagamento (o 2252 ia para `conferir` por
+  uma).
 - ⚠ **Novembro/2026 foi fechado à mão** (R$ 1.791,96 na planilha). O sistema dá
-  R$ 1.043,10 para o mesmo mês: o retrato só existe desde 10/11, `CobrancaFiscal` não
-  tem todo outubro, e a planilha conta o que esta régua manda conferir. A apuração
-  completa é de dezembro em diante; a tela diz isso.
+  R$ 1.277,47 para o mesmo mês (era R$ 1.043,10 antes da fatura anterior): o 2190 em
+  `conferir` (R$ 500), sete contratos renovados antes de o retrato existir, três pagos
+  em outubro, o 5010 e três cobranças sem venda, contra quatro da leva de outubro pagos
+  em novembro que a planilha não tem. A apuração completa é de dezembro em diante; a
+  tela diz isso. Em 10/12 dezembro batia com a planilha dele menos quatro pagamentos
+  que ele ainda não tinha marcado.
 - **As quatro respostas do Laércio (02/12/2026)**, cada uma numa função:
   - **Renovação paga ANTES do mês da leva entra no mês do PAGAMENTO** (`mesDaComissao`):
     *"teoricamente em outubro"*.
@@ -2834,8 +2863,10 @@ apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
     5010, *"realmente ele não renovou e eu tirei da lista"*. A venda do contrato no valor
     de antes do lote (com um centavo de folga) não é pista: o contrato fica em
     `aguardando`, com o motivo "é de um ciclo anterior", e não em `conferir`.
-  - **Valor de antes com renegociação no ano é o da véspera do lote** (`valorDeAntes`): no
-    1858, *"ajustado"* — ele corrigiu a planilha para o que o sistema já dava.
+  - ~~Valor de antes com renegociação no ano é o da véspera do lote~~: li errado o
+    *"ajustado"* do 1858. Em 10/12 ele explicou que o ajuste foi separar os dois contratos
+    do cliente na planilha e pegar a diferença entre a fatura anterior e a atual — ver
+    "Valor de antes", acima.
   - **Troca de contrato conta como renovação** (`trocasNaRenovacao`): sobre o 2190,
     *"conta como tal"*. É troca quando um contrato das levas da janela ACABOU (não está
     na foto dos ativos) e o mesmo cliente tem um contrato NOVO (id maior, fora do retrato

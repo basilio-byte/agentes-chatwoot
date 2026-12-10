@@ -110,6 +110,7 @@ export function ComissaoDaRenovacao({
   const comTeto = linhas.filter((l) => l.tetoAplicado).length;
   const deduzidos = linhas.filter((l) => l.origemDoAnterior === "deduzido").length;
   const trocas = linhas.filter((l) => l.origemDoAnterior === "troca").length;
+  const semVenda = linhas.filter((l) => l.pagoSemVenda).length;
 
   const campos: Campo[] = [
     {
@@ -141,12 +142,12 @@ export function ComissaoDaRenovacao({
         Renovações com reajuste <strong>pagas em {rotuloDoMes(mes)}</strong>, das levas de{" "}
         {rotuloDoMes(primeira)} a {rotuloDoMes(ultima)} ({LEVAS_ANTES} meses antes e{" "}
         {LEVAS_DEPOIS} depois, para pegar a atrasada e a adiantada). A comissão é a diferença{" "}
-        <strong>por mês</strong> entre o valor renovado e o de antes do lote (no anual, dividida
-        por 12), até {reais(TETO_PADRAO_CENTAVOS)} por contrato. Pago é a primeira cobrança depois
-        do lote com a venda deste contrato no valor novo — a mesma régua do fechamento no
-        pagamento; a fatura antiga paga depois do lote não conta. A renovação paga antes do mês
-        da leva entra no mês do pagamento, e a troca de contrato na renovação conta como
-        renovação.
+        <strong>por mês</strong> entre o valor renovado e o da fatura anterior ao reajuste (no
+        anual, dividida por 12), até {reais(TETO_PADRAO_CENTAVOS)} por contrato. Pago é a primeira
+        cobrança depois do lote com a venda deste contrato no valor novo — a mesma régua do
+        fechamento no pagamento — ou, sem venda ligada, no valor exato do contrato renovado; a
+        fatura antiga paga depois do lote não conta. A renovação paga antes do mês da leva entra
+        no mês do pagamento, e a troca de contrato na renovação conta como renovação.
         {apuracao.lidoEm && (
           <>
             {" "}
@@ -222,6 +223,9 @@ export function ComissaoDaRenovacao({
                 {l.origemDoAnterior === "deduzido" && (
                   <div className="text-[11px] text-muted">calculado do %</div>
                 )}
+                {l.origemDoAnterior === "fatura" && l.cobrancaAnteriorId !== null && (
+                  <div className="text-[11px] text-muted">fatura {l.cobrancaAnteriorId}</div>
+                )}
               </td>
               <td className="text-right whitespace-nowrap tabular-nums">{reais(l.atualCentavos)}</td>
               <td className="text-right whitespace-nowrap tabular-nums">{reais(l.diferencaCentavos)}</td>
@@ -236,6 +240,7 @@ export function ComissaoDaRenovacao({
               <td className="whitespace-nowrap tabular-nums">
                 {dia(l.pagaEm)}
                 <div className="text-xs text-muted">cobrança {l.cobrancaId}</div>
+                {l.pagoSemVenda && <div className="text-[11px] text-muted">sem venda, pelo valor</div>}
               </td>
             </tr>
           ))}
@@ -250,9 +255,15 @@ export function ComissaoDaRenovacao({
         </Card>
       )}
 
-      {(comTeto > 0 || deduzidos > 0 || trocas > 0) && (
+      {(comTeto > 0 || deduzidos > 0 || trocas > 0 || semVenda > 0) && (
         <p className="text-xs text-muted">
           {comTeto > 0 && <>{plural(comTeto, "contrato")} bateu no teto. </>}
+          {semVenda > 0 && (
+            <>
+              {plural(semVenda, "contrato")} pago por cobrança sem venda ligada, reconhecida pelo
+              valor exato do contrato renovado.{" "}
+            </>
+          )}
           {trocas > 0 && (
             <>
               {plural(trocas, "troca")} de contrato na renovação: o valor anterior é o do contrato
@@ -262,7 +273,8 @@ export function ComissaoDaRenovacao({
           {deduzidos > 0 && (
             <>
               Em {plural(deduzidos, "contrato")} o valor anterior foi calculado do percentual de
-              reajuste: o lote veio antes de o sistema guardar o valor.
+              reajuste: a fatura anterior não está guardada e o lote veio antes de o sistema
+              guardar o valor.
             </>
           )}
         </p>

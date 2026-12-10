@@ -41,6 +41,7 @@ const COLUNAS = [
 ];
 
 const ORIGEM: Record<LinhaDaComissao["origemDoAnterior"], string> = {
+  fatura: "Fatura anterior ao reajuste",
   retrato: "Retrato (véspera do lote)",
   deduzido: "Calculado do percentual",
   troca: "Contrato anterior (troca de contrato)",
@@ -72,14 +73,16 @@ export function comissaoParaCsv(
     l.leva,
     periodicidade(l.periodicidade),
     reais(l.anteriorCentavos),
-    ORIGEM[l.origemDoAnterior],
+    l.cobrancaAnteriorId === null
+      ? ORIGEM[l.origemDoAnterior]
+      : `${ORIGEM[l.origemDoAnterior]} (cobrança ${l.cobrancaAnteriorId})`,
     reais(l.atualCentavos),
     reais(l.diferencaCentavos),
     reais(l.comissaoCentavos),
     l.tetoAplicado ? "Sim" : "Não",
     String(l.cobrancaId),
     l.pagaEm,
-    "",
+    l.pagoSemVenda ? "Paga por cobrança sem venda ligada, no valor exato do contrato renovado" : "",
   ];
 
   const pendente = (situacao: string) => (p: ContratoPendente) => [
