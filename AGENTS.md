@@ -3350,15 +3350,27 @@ a tela na aba "Notas fiscais" de Integrações.
   cobrança conta com ele. ⚠ A regra só vale para item que existe no cadastro de
   produtos: o "produto" da reserva de sala é o id da SALA, e id de sala pode
   coincidir com id de produto.
-- **A nota sai pelo VALOR PAGO, sempre, e a competência é o mês da
-  cobrança** (respostas do Laercio, 06/10/2026: *"Valor pago sempre"* e
-  *"Competência é a data do mês que a cobrança se refere"*). Com juros e multa o
+- **A nota sai pelo VALOR PAGO, sempre** (Laercio, 06/10/2026: *"Valor pago
+  sempre"*). Com juros e multa o
   cliente pagou mais que o serviço, e a diferença entra na nota. ⚠ **Só quando há
   UMA nota e nenhum item ficou fora dela**: com dois códigos, ou com bebida fora
   da nota, não existe rateio honesto — qualquer divisão seria palpite sobre onde
   o juro incidiu —, e a cobrança vai para "conferir" com o motivo escrito
-  (`pelaValorPago`). A competência (`AAAA-MM`, de `competenceDate`) vai em cada
-  nota; o aviso "competência ≠ pagamento" saiu, porque o desencontro é o normal.
+  (`pelaValorPago`).
+- ⚠⚠ **A competência da nota (`effectiveDate`) é o DIA DA QUITAÇÃO** (Laércio,
+  11/12/2026, urgente: *"a NF tem que ser na data da quitação"*), em
+  `dataDaQuitacao` (`emissao/regras.ts`). De 08/10 a 11/12 ia o dia 1º do mês a
+  que a cobrança se refere, pela resposta dele de 06/10 (*"Competência é a data
+  do mês que a cobrança se refere"*): a cobrança de novembro paga em 10/12 saía
+  com competência 01/11 — nota RETROATIVA num mês de apuração fechado, que trava
+  certidão e dá multa se a fazenda pegar. **242 notas autorizadas saíram com o
+  mês anterior ao do pagamento**; a substituição delas é decisão fiscal da
+  equipe, e quem cancela ou substitui é uma pessoa, na Spedy. Na nota da GERAÇÃO
+  (cliente "antes") não há quitação: nada é mandado e vale o dia da emissão, como
+  o n8n sempre fez. A coluna `competencia` (`AAAA-MM`, de `competenceDate`)
+  continua sendo gravada na cobrança e na nota como REGISTRO do mês a que a
+  cobrança se refere — e é ela que `metricas_v1.notas_fiscais.competencia`
+  mostra: não é a competência fiscal da nota.
 - ⚠ **Desconto e cobrança sem venda** (07/10/2026, casos reais). O webhook do
   Conexa traz `discountAmount` (em REAIS), e a soma das vendas é
   `amount + desconto`: sem somar o desconto, cobrança com desconto virava

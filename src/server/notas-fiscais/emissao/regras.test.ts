@@ -14,7 +14,7 @@ import {
   motivoParaPausar,
   vagasNaCautela,
   cortar,
-  dataDeCompetencia,
+  dataDaQuitacao,
   LIMITES,
   lerTomador,
   DIAS_DA_JANELA_DE_EMISSAO,
@@ -328,19 +328,62 @@ describe("corpo da nota", () => {
   });
 });
 
-describe("competência", () => {
-  it("é o primeiro dia do mês da cobrança", () => {
-    expect(dataDeCompetencia("2026-09", "2026-10-07")).toBe("2026-09-01");
-    expect(dataDeCompetencia("2026-10", "2026-10-07")).toBe("2026-10-01");
+describe("competência = dia da quitação (Laércio, 11/12/2026)", () => {
+  const corpoCom = (args: { quitadaEm?: string | null; momento?: "quitacao" | "geracao"; hoje?: string }) =>
+    montarCorpo({
+      nota,
+      tomador: tomador(),
+      cep: cepOk,
+      hoje: args.hoje ?? "2026-12-11",
+      quitadaEm: args.quitadaEm,
+      momento: args.momento,
+      enviarEmailAoCliente: true,
+    });
+
+  it("⚠⚠ cobrança de NOVEMBRO paga em 10/12 sai com competência 10/12, nunca 01/11", () => {
+    // O caso do Laércio: a nota saía retroativa, num mês de apuração já fechado.
+    const c = montarCorpo({
+      nota: { ...nota, competencia: "2026-11" },
+      tomador: tomador(),
+      cep: cepOk,
+      hoje: "2026-12-11",
+      quitadaEm: "2026-12-10",
+      enviarEmailAoCliente: true,
+    });
+    expect(c.effectiveDate).toBe("2026-12-10");
   });
 
-  it("⚠ mês que ainda não chegou fica de fora: a prefeitura recusaria data futura", () => {
-    expect(dataDeCompetencia("2026-11", "2026-10-07")).toBeUndefined();
+  it("paga no mesmo mês da cobrança: o dia do pagamento, não o dia 1º", () => {
+    expect(corpoCom({ quitadaEm: "2026-12-05" }).effectiveDate).toBe("2026-12-05");
   });
 
-  it("sem competência, ou com lixo, não manda data", () => {
-    expect(dataDeCompetencia(null, "2026-10-07")).toBeUndefined();
-    expect(dataDeCompetencia("lixo", "2026-10-07")).toBeUndefined();
+  it("⚠ o mês a que a cobrança se refere NÃO entra na data, por nenhum caminho", () => {
+    for (const competencia of ["2026-05", "2026-11", "2026-12", null]) {
+      const c = montarCorpo({
+        nota: { ...nota, competencia },
+        tomador: tomador(),
+        cep: cepOk,
+        hoje: "2026-12-11",
+        quitadaEm: "2026-12-10",
+        enviarEmailAoCliente: true,
+      });
+      expect(c.effectiveDate).toBe("2026-12-10");
+    }
+  });
+
+  it("nota da GERAÇÃO (cliente 'antes') não tem quitação: vale o dia da emissão", () => {
+    expect(corpoCom({ quitadaEm: null, momento: "geracao" }).effectiveDate).toBeUndefined();
+    // Mesmo se a linha trouxer uma data, a geração não é quitação.
+    expect(corpoCom({ quitadaEm: "2026-12-10", momento: "geracao" }).effectiveDate).toBeUndefined();
+  });
+
+  it("sem quitação, com lixo ou com data futura, não manda data: a Spedy usa o dia da emissão", () => {
+    expect(corpoCom({}).effectiveDate).toBeUndefined();
+    expect(corpoCom({ quitadaEm: null }).effectiveDate).toBeUndefined();
+    expect(dataDaQuitacao("lixo", "2026-12-11")).toBeUndefined();
+    expect(dataDaQuitacao("2026-12", "2026-12-11")).toBeUndefined();
+    expect(dataDaQuitacao("2026-12-12", "2026-12-11")).toBeUndefined();
+    expect(dataDaQuitacao("2026-12-11", "2026-12-11")).toBe("2026-12-11");
   });
 });
 

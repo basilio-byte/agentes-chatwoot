@@ -260,7 +260,11 @@ export type NotaPlanejada = {
   descricao: string;
   chave: string;
   vendas: number[];
-  /** O mês a que a cobrança se refere (AAAA-MM) — não o do pagamento (Laercio, 06/10/2026). */
+  /**
+   * O mês a que a cobrança se refere (AAAA-MM). É REGISTRO, e não vai à nota: a
+   * competência da NFS-e é o dia da quitação (Laércio, 11/12/2026, revendo a resposta
+   * de 06/10) — ver `dataDaQuitacao`, em `emissao/regras.ts`.
+   */
   competencia: string | null;
 };
 

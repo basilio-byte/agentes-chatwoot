@@ -299,6 +299,11 @@ export async function enviarNota(
     clienteId: number;
     empresa: string;
     enviarEmailAoCliente: boolean;
+    /**
+     * O dia em que a cobrança foi paga (AAAA-MM-DD): é a data de competência da nota
+     * (Laércio, 11/12/2026). Nulo na nota da geração: vale o dia da emissão.
+     */
+    quitadaEm?: string | null;
     /** Quando a nota sai: define o tipo de operação nos serviços que a prefeitura exige. */
     momento?: MomentoDaNota;
     /** O tipo de operação de cada momento, da configuração (`emissao.tipoDeOperacao`). */
@@ -382,6 +387,7 @@ export async function enviarNota(
       tomador,
       cep,
       hoje: diaEmSaoPaulo(agora),
+      quitadaEm: args.quitadaEm,
       enviarEmailAoCliente: args.enviarEmailAoCliente,
       momento: args.momento,
       tiposDeOperacao: args.tiposDeOperacao,
@@ -765,6 +771,7 @@ export async function rodarEmissao(
         clienteId: linha.clienteId,
         empresa,
         enviarEmailAoCliente: config.emissao.enviarEmailAoCliente,
+        quitadaEm: linha.quitadaEm,
         momento: linha.evento === "gerada" ? "geracao" : "quitacao",
         tiposDeOperacao: config.emissao.tipoDeOperacao,
       });

@@ -243,14 +243,22 @@ export function problemasDoTomador(t: Tomador, cep: CepLido): string[] {
 // ---------------------------------------------------------------------------
 
 /**
- * A data de competência que vai à Spedy: o PRIMEIRO dia do mês da cobrança
- * (decisão do Laercio, 06/10/2026). Mês que ainda não chegou fica de fora — a
- * Spedy usa o dia da emissão —, para a prefeitura não recusar data futura.
+ * A data de competência que vai à Spedy: o DIA DA QUITAÇÃO da cobrança (Laércio,
+ * 11/12/2026: *"a NF tem que ser na data da quitação"*).
+ *
+ * ⚠ Até 11/12/2026 ia o dia 1º do mês a que a cobrança se refere (resposta dele de
+ * 06/10). A cobrança de novembro paga em 10/12 saía com competência 01/11: nota
+ * retroativa, num mês cuja apuração já fechou — o que trava certidão e dá multa se
+ * a secretaria da fazenda pegar. Foram 242 notas assim entre 08/10 e 10/12.
+ *
+ * Sem quitação (nota na GERAÇÃO da cobrança, cliente "antes"), ou com data
+ * ilegível ou futura, nada é mandado e a Spedy usa o dia da emissão — que é o que
+ * o n8n sempre fez (`effectiveDate` == `issuedOn`).
  */
-export function dataDeCompetencia(competencia: string | null, hoje: string): string | undefined {
-  if (!competencia || !/^\d{4}-\d{2}$/.test(competencia)) return undefined;
-  if (competencia > hoje.slice(0, 7)) return undefined;
-  return `${competencia}-01`;
+export function dataDaQuitacao(quitadaEm: string | null | undefined, hoje: string): string | undefined {
+  if (!quitadaEm || !/^\d{4}-\d{2}-\d{2}$/.test(quitadaEm)) return undefined;
+  if (quitadaEm > hoje) return undefined;
+  return quitadaEm;
 }
 
 /**
@@ -273,6 +281,11 @@ export function montarCorpo(args: {
   cep: CepLido;
   /** Dia de hoje em São Paulo (AAAA-MM-DD). */
   hoje: string;
+  /**
+   * O dia em que a cobrança foi paga (AAAA-MM-DD, do Conexa): é a competência da
+   * nota. Nulo na nota da geração da cobrança: vale o dia da emissão.
+   */
+  quitadaEm?: string | null;
   enviarEmailAoCliente: boolean;
   /** Sem isto vale a quitação, que é a nota da maioria. */
   momento?: MomentoDaNota;
@@ -295,7 +308,9 @@ export function montarCorpo(args: {
     integrationId: cortar(nota.chave, LIMITES.integrationId),
     issue: true,
     sendEmailToCustomer: args.enviarEmailAoCliente && !!email,
-    effectiveDate: dataDeCompetencia(nota.competencia, args.hoje),
+    // A quitação, nunca o mês a que a cobrança se refere (Laércio, 11/12/2026).
+    // Na nota da GERAÇÃO não há quitação: vale o dia da emissão.
+    effectiveDate: args.momento === "geracao" ? undefined : dataDaQuitacao(args.quitadaEm, args.hoje),
     description: cortar(nota.descricao, LIMITES.descricao),
     nationalTaxationCode: codigoNacional(nota.codigo),
     // Só onde a prefeitura exige: mandar a todas mudaria a nota comum (03.03.02),

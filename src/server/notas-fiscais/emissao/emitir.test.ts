@@ -672,6 +672,28 @@ describe("a rodada de emissão com cautela", () => {
     expect(c.linhas.get("conexa-3-030302")?.situacao).toBe("ENVIADA");
   });
 
+  it("⚠⚠ a nota sai com a competência no DIA DA QUITAÇÃO, não no mês da cobrança (Laércio, 11/12/2026)", async () => {
+    // Cobrança de novembro paga em 10/12: até 11/12 a nota saía com 01/11.
+    const atrasada: LinhaPronta = {
+      ...pronta(1),
+      quitadaEm: "2026-12-10",
+      notas: [{ ...nota(1), competencia: "2026-11" }],
+    };
+    const c = cenario((id) => autorizada(id), [atrasada]);
+    c.dep.agora = () => new Date("2026-12-11T12:00:00Z");
+    await rodarEmissao(c.dep, config(), c.pausar);
+    expect(c.spedy.criarNota).toHaveBeenCalledTimes(1);
+    expect(c.spedy.criarNota.mock.calls[0][0].effectiveDate).toBe("2026-12-10");
+  });
+
+  it("⚠ nota da GERAÇÃO (cliente 'antes') não leva data: vale o dia da emissão", async () => {
+    const gerada: LinhaPronta = { ...pronta(1), evento: "gerada", quitadaEm: null };
+    const c = cenario((id) => autorizada(id), [gerada]);
+    await rodarEmissao(c.dep, config(), c.pausar);
+    expect(c.spedy.criarNota).toHaveBeenCalledTimes(1);
+    expect(c.spedy.criarNota.mock.calls[0][0].effectiveDate).toBeUndefined();
+  });
+
   it("⚠ prefeitura que não respondeu SEGURA a seguinte: nada de mandar a segunda por cima", async () => {
     const c = cenario((id) => naFila(id), [1, 2, 3].map(pronta));
     const r = await rodarEmissao(c.dep, config(), c.pausar);

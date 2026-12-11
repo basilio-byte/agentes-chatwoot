@@ -2338,9 +2338,9 @@ export default async function IntegracoesPage({
                     <Aviso tone="warning">
                       <strong>A emissão está ligada.</strong> As cobranças prontas e liberadas
                       (abaixo) viram nota fiscal real na Spedy. A nota sai pelo valor{" "}
-                      <strong>pago</strong>, com o código de tributação da tabela e a competência do
-                      mês da cobrança. Nada é cancelado ou apagado por aqui: isso é feito na tela da
-                      Spedy.
+                      <strong>pago</strong>, com o código de tributação da tabela e a competência no{" "}
+                      <strong>dia da quitação</strong> (na nota da geração da cobrança, o dia da
+                      emissão). Nada é cancelado ou apagado por aqui: isso é feito na tela da Spedy.
                     </Aviso>
                   ) : (
                     <Aviso tone="warning">
