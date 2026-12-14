@@ -1617,6 +1617,18 @@ export default async function IntegracoesPage({
                       Só mexe em tarefa “solicitado” que ainda não foi marcada como
                       “verificado”. Em sombra, não mexe em nada.
                     </li>
+                    <li>
+                      <strong>Extras da manutenção</strong> (modo próprio,{" "}
+                      {configExtras.manutencao.modo === "ligado"
+                        ? "ligado"
+                        : configExtras.manutencao.modo === "sombra"
+                          ? "em sombra"
+                          : "desligado"}
+                      ): conferidos quando quem pede põe “verificado”. A data da
+                      descrição bate com a Data da Tarefa e não está no futuro, a
+                      descrição diz o serviço, há foto, vídeo ou documento anexado, e
+                      o mesmo trabalhador não tem outro pedido para o mesmo dia.
+                    </li>
                   </ul>
 
                   <ExtrasConfigForm
@@ -1628,6 +1640,8 @@ export default async function IntegracoesPage({
                       feriadosLocais: configExtras.feriadosLocais.join("\n"),
                       produtosDeTaxa: configExtras.produtosDeTaxa.join(", "),
                       diasParaTras: String(configExtras.diasParaTras),
+                      manutencaoModo: configExtras.manutencao.modo,
+                      manutencaoSolicitantes: configExtras.manutencao.solicitantes.join("\n"),
                     }}
                     habilitada={extras?.enabled ?? false}
                     somenteLeitura={!editavel}
@@ -1639,7 +1653,11 @@ export default async function IntegracoesPage({
                   <p className="text-sm text-muted">
                     {leituraDosExtras.porSituacao.pre_verificado} pré-verificados ·{" "}
                     {leituraDosExtras.porSituacao.conferir} para conferir ·{" "}
-                    {leituraDosExtras.porSituacao.fora} fora do escopo.
+                    {leituraDosExtras.porSituacao.fora} fora do escopo
+                    {leituraDosExtras.porTipo.manutencao.pre_verificado + leituraDosExtras.porTipo.manutencao.conferir > 0
+                      ? ` (da manutenção: ${leituraDosExtras.porTipo.manutencao.pre_verificado} pré-verificados, ${leituraDosExtras.porTipo.manutencao.conferir} para conferir)`
+                      : ""}
+                    .
                     {ultimaRodadaDosExtras?.ultimaEm
                       ? ` Última rodada: ${formatarData(ultimaRodadaDosExtras.ultimaEm)} (${ultimaRodadaDosExtras.resultado ?? "?"}).`
                       : " Nenhuma rodada ainda."}
@@ -1686,7 +1704,9 @@ export default async function IntegracoesPage({
                               ) : null}
                             </td>
                             <td>{p.prestador ?? "—"}</td>
-                            <td className="tabular-nums">{p.clienteId ?? "—"}</td>
+                            <td className="tabular-nums">
+                              {p.tipo === "manutencao" ? <span className="text-muted">manutenção</span> : (p.clienteId ?? "—")}
+                            </td>
                             <td className="whitespace-nowrap tabular-nums">
                               {p.valor !== null
                                 ? p.valor.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })

@@ -13,6 +13,13 @@ import { abrirConexa } from "@/server/integrations/conexa/sistema";
 import { lerResumoAnterior, serializarResumo, somarAoDia } from "@/server/renovacao/resumo-do-dia";
 import { lerConfigExtras, type ExtrasConfig } from "./config";
 import {
+  conferirExtraDeManutencao,
+  contarAnexos,
+  ehExtraDeManutencao,
+  lerExtraDeManutencao,
+  type OutroDaManutencao,
+} from "./manutencao";
+import {
   comentarioDaConferencia,
   conferirPedido,
   foraDoEscopo,
@@ -46,6 +53,10 @@ import {
  *   etiqueta e um comentário com as provas; o que não passou ganha só o
  *   comentário com o que conferir. Uma vez por conclusão (`aplicadoChave`), e só
  *   em tarefa "solicitado" que o analista ainda não marcou como "verificado".
+ * - **Extras da manutenção** (`manutencao.ts`, 14/12/2026) passam pelo mesmo
+ *   laço, com modo próprio: o gatilho é a etiqueta "verificado" que o Fúlvio
+ *   põe (o contrário do extra de reserva, em que ela é do analista), e os
+ *   anexos exigem ler a tarefa uma a uma — no máximo `MANUTENCAO_POR_RODADA`.
  */
 
 export const CONFERIR_A_CADA_MS = 15 * 60_000;
@@ -57,6 +68,12 @@ const PAUSA_ENTRE_IDAS_MS = 700;
 const RECONFERIR_DEPOIS_MS = 3 * 60 * 60_000;
 const DIAS_PARA_RECONFERIR = 14;
 const PAGINAS_MAXIMAS = 15;
+/**
+ * Quantas tarefas da manutenção a rodada lê uma a uma (os anexos só vêm no
+ * detalhe). O token do ClickUp é o mesmo dos agentes: a primeira rodada depois
+ * do deploy levanta o histórico aos poucos, em vez de cem chamadas de uma vez.
+ */
+export const MANUTENCAO_POR_RODADA = 15;
 /** `WebhookEvent.provider` do resumo do dia (`rodada:<dia>`). Sem dado pessoal. */
 export const PROVIDER_EXTRAS = "EXTRAS";
 
@@ -72,6 +89,10 @@ export type RodadaDeExtras = {
   emConferencia?: number;
   foraDoEscopo?: number;
   adiadas?: number;
+  /** Extras da manutenção conferidos nesta rodada (também somados em `conferidas`). */
+  manutencao?: number;
+  /** Extras da manutenção que ainda esperam a etiqueta "verificado" (estado de agora). */
+  aguardandoVerificado?: number;
   aplicadas?: string[];
   falhas?: string[];
   erro?: string;
@@ -135,6 +156,9 @@ export function tarefaDoPedido(t: ClickUpTarefa): TarefaDoPedido {
     if (typeof valor === "string" || typeof valor === "number") campos[nome] = String(valor);
   }
   const criador = t.creator ?? null;
+  const responsaveis = (t.assignees ?? [])
+    .map((a) => a.username ?? null)
+    .filter((n): n is string => !!n);
   return {
     id: t.id,
     nome: t.name ?? "",
@@ -147,6 +171,7 @@ export function tarefaDoPedido(t: ClickUpTarefa): TarefaDoPedido {
       id: typeof criador?.id === "number" ? criador.id : null,
       nome: criador?.username ?? null,
     },
+    responsaveis,
     campos,
   };
 }
@@ -179,6 +204,14 @@ export function versaoDasRegras(config: Pick<ExtrasConfig, "prestadores" | "feri
         ordenado(config.produtosDeTaxa),
       ]),
     )
+    .digest("hex")
+    .slice(0, 12);
+}
+
+/** As regras da manutenção que mudam a conclusão: quem pede. */
+export function versaoDaManutencao(config: Pick<ExtrasConfig, "manutencao">) {
+  return createHash("sha256")
+    .update(JSON.stringify([...config.manutencao.solicitantes.map((p) => p.trim().toLowerCase())].sort()))
     .digest("hex")
     .slice(0, 12);
 }
@@ -227,22 +260,40 @@ async function rodar(agora: Date, config: ExtrasConfig, pausa: number): Promise<
     ).map((l) => [l.tarefaId, l]),
   );
 
-  const r: Required<Pick<RodadaDeExtras, "lidas" | "conferidas" | "preVerificadas" | "emConferencia" | "foraDoEscopo" | "adiadas" | "aplicadas" | "falhas">> = {
+  const r: Contadores = {
     lidas: tarefas.length,
     conferidas: 0,
     preVerificadas: 0,
     emConferencia: 0,
     foraDoEscopo: 0,
     adiadas: 0,
+    manutencao: 0,
+    aguardandoVerificado: 0,
     aplicadas: [],
     falhas: [],
   };
   const lidosDoConexa = new Map<string, { reservas: ReservaDoDia[]; taxas: TaxaDoDia[] }>();
   const regras = versaoDasRegras(config);
+  const manutencao: RodadaDaManutencao = {
+    ligada: config.manutencao.modo !== "desligado",
+    escreve: config.manutencao.modo === "ligado",
+    versao: versaoDaManutencao(config),
+    lidasUmaAUma: 0,
+    historico: null,
+    statusAgora: new Map(tarefas.map((t) => [t.id, t.status])),
+    desde,
+  };
 
   for (const tarefa of tarefas) {
-    const assinatura = `${assinaturaDaTarefa(tarefa)}:${regras}`;
     const antes = existentes.get(tarefa.id);
+
+    // 0. Extra da manutenção: outro caminho, sem Conexa (`manutencao.ts`).
+    if (manutencao.ligada && ehExtraDeManutencao(tarefa, config.manutencao.solicitantes)) {
+      await conferirDaManutencao(clickup.cliente, tarefa, antes ?? null, agora, config, manutencao, r, pausa);
+      continue;
+    }
+
+    const assinatura = `${assinaturaDaTarefa(tarefa)}:${regras}`;
 
     // 2. Fora do escopo: registra o motivo, sem Conexa.
     const motivo = foraDoEscopo(tarefa, config.prestadores);
@@ -250,6 +301,7 @@ async function rodar(agora: Date, config: ExtrasConfig, pausa: number): Promise<
       r.foraDoEscopo++;
       if (!antes || antes.assinatura !== assinatura || antes.situacao !== "fora") {
         await gravar(tarefa, assinatura, agora, {
+          tipo: "reserva",
           situacao: "fora",
           motivoFora: motivo,
           problemas: [],
@@ -275,12 +327,7 @@ async function rodar(agora: Date, config: ExtrasConfig, pausa: number): Promise<
       (pendente && recente && agora.getTime() - antes.conferidoEm.getTime() >= RECONFERIR_DEPOIS_MS);
     if (!precisa) {
       if (antes && config.modo === "ligado" && antes.situacao !== "fora") {
-        await aplicar(clickup.cliente, tarefa, config, {
-          situacao: antes.situacao as Conferencia["situacao"],
-          problemas: lista(antes.problemas),
-          avisos: lista(antes.avisos),
-          provas: lista(antes.provas),
-        }, antes.aplicadoChave, r);
+        await aplicar(clickup.cliente, tarefa, config, conclusaoGravada(antes), antes, r);
       }
       continue;
     }
@@ -312,7 +359,7 @@ async function rodar(agora: Date, config: ExtrasConfig, pausa: number): Promise<
     const outros: OutroPedido[] = pedido.data
       ? (
           await db.pedidoDeExtra.findMany({
-            where: { data: pedido.data, situacao: { not: "fora" }, tarefaId: { not: tarefa.id } },
+            where: { tipo: "reserva", data: pedido.data, situacao: { not: "fora" }, tarefaId: { not: tarefa.id } },
           })
         ).map((o) => ({
           tarefaId: o.tarefaId,
@@ -337,6 +384,7 @@ async function rodar(agora: Date, config: ExtrasConfig, pausa: number): Promise<
     else r.emConferencia++;
 
     await gravar(tarefa, assinatura, agora, {
+      tipo: "reserva",
       situacao: conclusao.situacao,
       motivoFora: null,
       problemas: conclusao.problemas,
@@ -351,11 +399,198 @@ async function rodar(agora: Date, config: ExtrasConfig, pausa: number): Promise<
     });
 
     if (config.modo === "ligado") {
-      await aplicar(clickup.cliente, tarefa, config, conclusao, antes?.aplicadoChave ?? null, r);
+      await aplicar(clickup.cliente, tarefa, config, conclusao, antes ?? null, r);
     }
   }
 
   return { acao: "conferido", modo: config.modo, ...r };
+}
+
+type Contadores = Required<
+  Pick<
+    RodadaDeExtras,
+    | "lidas"
+    | "conferidas"
+    | "preVerificadas"
+    | "emConferencia"
+    | "foraDoEscopo"
+    | "adiadas"
+    | "manutencao"
+    | "aguardandoVerificado"
+    | "aplicadas"
+    | "falhas"
+  >
+>;
+
+type LinhaGravada = Awaited<ReturnType<typeof db.pedidoDeExtra.findMany>>[number];
+
+type RodadaDaManutencao = {
+  ligada: boolean;
+  escreve: boolean;
+  versao: string;
+  lidasUmaAUma: number;
+  /** Os pedidos da manutenção já registrados, lidos uma vez por rodada. */
+  historico: Map<string, OutroDaManutencao> | null;
+  /** O status de cada tarefa lida nesta rodada: o da linha gravada pode estar velho. */
+  statusAgora: Map<string, string | null>;
+  /** O começo da janela lida: pedido mais novo que isso que sumiu da lista foi apagado. */
+  desde: number;
+};
+
+function conclusaoGravada(linha: LinhaGravada): Conferencia {
+  return {
+    situacao: linha.situacao as Conferencia["situacao"],
+    problemas: lista(linha.problemas),
+    avisos: lista(linha.avisos),
+    provas: lista(linha.provas),
+  };
+}
+
+/**
+ * Um pedido de extra da manutenção. Sem a etiqueta "verificado" do Fúlvio, só
+ * registra (para a repetição de quem vier depois). Com ela, lê a tarefa uma vez
+ * (os anexos só vêm no detalhe), confere e, no modo ligado, escreve.
+ */
+async function conferirDaManutencao(
+  cliente: Pick<ClickUpClient, "obterTarefa" | "adicionarTag" | "removerTag" | "comentarTarefa">,
+  tarefa: TarefaDoPedido,
+  antes: LinhaGravada | null,
+  agora: Date,
+  config: ExtrasConfig,
+  m: RodadaDaManutencao,
+  r: Contadores,
+  pausa: number,
+) {
+  const pedido = lerExtraDeManutencao(tarefa);
+  const assinatura = `${assinaturaDaTarefa(tarefa)}:m:${m.versao}:${pedido.verificado ? "v" : "-"}`;
+  const basico = {
+    tipo: "manutencao" as const,
+    prestador: pedido.trabalhador,
+    data: pedido.data,
+    valorCentavos: pedido.valor === null ? null : Math.round(pedido.valor * 100),
+    centroDeCusto: pedido.centroDeCusto,
+    servicos: pedido.servicos || null,
+  };
+
+  if (!pedido.verificado) {
+    r.aguardandoVerificado++;
+    if (!antes || antes.assinatura !== assinatura || antes.situacao !== "fora") {
+      await gravar(tarefa, assinatura, agora, {
+        ...basico,
+        situacao: "fora",
+        motivoFora: 'extra da manutenção ainda sem a etiqueta "verificado"',
+        problemas: [],
+        avisos: [],
+        provas: [],
+        anexos: null,
+      });
+      lembrar(m, tarefa, basico, []);
+    }
+    return;
+  }
+
+  const pendente = antes && (antes.situacao === "conferir" || lista(antes.avisos).length > 0);
+  const recente = tarefa.criadaEm.getTime() >= agora.getTime() - DIAS_PARA_RECONFERIR * 86_400_000;
+  const precisa =
+    !antes ||
+    antes.tipo !== "manutencao" ||
+    antes.situacao === "fora" ||
+    antes.assinatura !== assinatura ||
+    (pendente && recente && agora.getTime() - antes.conferidoEm.getTime() >= RECONFERIR_DEPOIS_MS);
+  if (!precisa) {
+    if (antes && m.escreve) {
+      await aplicar(cliente, tarefa, config, conclusaoGravada(antes), antes, r, { manutencao: true });
+    }
+    return;
+  }
+
+  if (m.lidasUmaAUma >= MANUTENCAO_POR_RODADA) {
+    r.adiadas++;
+    return;
+  }
+  m.lidasUmaAUma++;
+  let detalhe: Awaited<ReturnType<ClickUpClient["obterTarefa"]>>;
+  try {
+    detalhe = await cliente.obterTarefa(tarefa.id);
+  } catch (erro) {
+    r.falhas.push(`${tarefa.id}: não consegui ler a tarefa no ClickUp (${mensagem(erro)})`);
+    return;
+  }
+  await esperar(pausa);
+  const anexos = contarAnexos(detalhe.attachments);
+
+  const conclusao = conferirExtraDeManutencao({ pedido, anexos, outros: await historicoDaManutencao(m) });
+  r.conferidas++;
+  r.manutencao++;
+  if (conclusao.situacao === "pre_verificado") r.preVerificadas++;
+  else r.emConferencia++;
+
+  await gravar(tarefa, assinatura, agora, {
+    ...basico,
+    situacao: conclusao.situacao,
+    motivoFora: null,
+    problemas: conclusao.problemas,
+    avisos: conclusao.avisos,
+    provas: conclusao.provas,
+    anexos: anexos.total,
+    anexosChaves: anexos.chaves,
+  });
+  lembrar(m, tarefa, basico, anexos.chaves);
+
+  if (m.escreve) {
+    await aplicar(cliente, tarefa, config, conclusao, antes, r, { manutencao: true });
+  }
+}
+
+/**
+ * Os pedidos da manutenção já registrados, para a repetição. ⚠ O que está na
+ * janela lida e sumiu da lista foi apagado ou arquivado: não conta, senão o
+ * pedido refeito depois de apagar o errado sairia como repetido.
+ */
+async function historicoDaManutencao(m: RodadaDaManutencao): Promise<OutroDaManutencao[]> {
+  if (!m.historico) {
+    const linhas = await db.pedidoDeExtra.findMany({ where: { tipo: "manutencao" } });
+    m.historico = new Map(
+      linhas.map((l) => [
+        l.tarefaId,
+        {
+          tarefaId: l.tarefaId,
+          url: l.tarefaUrl,
+          criadaEm: l.tarefaCriadaEm,
+          status: l.status,
+          trabalhador: l.prestador,
+          data: l.data,
+          servicos: l.servicos,
+          anexos: lista(l.anexosChaves),
+        },
+      ]),
+    );
+  }
+  const vivos: OutroDaManutencao[] = [];
+  for (const o of m.historico.values()) {
+    const lida = m.statusAgora.has(o.tarefaId);
+    if (!lida && o.criadaEm.getTime() >= m.desde) continue;
+    vivos.push(lida ? { ...o, status: m.statusAgora.get(o.tarefaId) ?? o.status } : o);
+  }
+  return vivos;
+}
+
+function lembrar(
+  m: RodadaDaManutencao,
+  tarefa: TarefaDoPedido,
+  b: { prestador: string | null; data: string | null; servicos: string | null },
+  anexos: string[],
+) {
+  m.historico?.set(tarefa.id, {
+    tarefaId: tarefa.id,
+    url: tarefa.url,
+    criadaEm: tarefa.criadaEm,
+    status: tarefa.status,
+    trabalhador: b.prestador,
+    data: b.data,
+    servicos: b.servicos,
+    anexos,
+  });
 }
 
 async function lerDoConexa(
@@ -396,6 +631,7 @@ async function lerDoConexa(
 }
 
 type Gravacao = {
+  tipo: "reserva" | "manutencao";
   situacao: "pre_verificado" | "conferir" | "fora";
   motivoFora: string | null;
   problemas: string[];
@@ -407,6 +643,9 @@ type Gravacao = {
   clienteId?: number | null;
   valorCentavos?: number | null;
   centroDeCusto?: string | null;
+  servicos?: string | null;
+  anexos?: number | null;
+  anexosChaves?: string[];
 };
 
 async function gravar(tarefa: TarefaDoPedido, assinatura: string, agora: Date, g: Gravacao) {
@@ -414,12 +653,16 @@ async function gravar(tarefa: TarefaDoPedido, assinatura: string, agora: Date, g
     tarefaUrl: tarefa.url,
     tarefaCriadaEm: tarefa.criadaEm,
     status: tarefa.status,
+    tipo: g.tipo,
     prestador: g.prestador ?? null,
     data: g.data ?? null,
     turno: g.turno ?? null,
     clienteId: g.clienteId ?? null,
     valorCentavos: g.valorCentavos ?? null,
     centroDeCusto: g.centroDeCusto ?? null,
+    servicos: g.servicos ?? null,
+    anexos: g.anexos ?? null,
+    anexosChaves: (g.anexosChaves ?? []) as unknown as Prisma.InputJsonValue,
     situacao: g.situacao,
     motivoFora: g.motivoFora,
     problemas: g.problemas as unknown as Prisma.InputJsonValue,
@@ -437,21 +680,24 @@ async function gravar(tarefa: TarefaDoPedido, assinatura: string, agora: Date, g
 
 /**
  * Modo ligado: a etiqueta e o comentário na tarefa, uma vez por conclusão.
- * Só em "solicitado", e nunca depois de o analista marcar "verificado".
+ * Só em "solicitado". No extra de reserva, nunca depois de o analista marcar
+ * "verificado"; no da manutenção, o "verificado" é do Fúlvio e é o gatilho —
+ * quem diz que o financeiro já cuidou é o status sair de "solicitado".
  */
 async function aplicar(
   cliente: Pick<ClickUpClient, "adicionarTag" | "removerTag" | "comentarTarefa">,
   tarefa: TarefaDoPedido,
   config: ExtrasConfig,
   conclusao: Conferencia,
-  aplicadoAntes: string | null,
+  antes: Pick<LinhaGravada, "aplicadoChave" | "aplicacao"> | null,
   r: { aplicadas: string[]; falhas: string[] },
+  opcoes: { manutencao?: boolean } = {},
 ) {
   const chave = chaveDaConclusao(conclusao);
-  if (aplicadoAntes === chave) return;
+  if (antes?.aplicadoChave === chave) return;
 
   const tags = tarefa.tags.map((t) => t.toLowerCase());
-  if (tags.includes("verificado")) {
+  if (!opcoes.manutencao && tags.includes("verificado")) {
     await db.pedidoDeExtra.update({
       where: { tarefaId: tarefa.id },
       data: { aplicadoChave: chave, aplicacao: "não mexi: o analista já marcou como verificado" },
@@ -459,10 +705,11 @@ async function aplicar(
     return;
   }
   if ((tarefa.status ?? "").toLowerCase() !== "solicitado") {
-    await db.pedidoDeExtra.update({
-      where: { tarefaId: tarefa.id },
-      data: { aplicacao: `não mexi: a tarefa está em "${tarefa.status ?? "?"}"` },
-    });
+    const aplicacao = `não mexi: a tarefa está em "${tarefa.status ?? "?"}"`;
+    // Toda rodada passa por aqui: só grava quando muda.
+    if (antes?.aplicacao !== aplicacao) {
+      await db.pedidoDeExtra.update({ where: { tarefaId: tarefa.id }, data: { aplicacao } });
+    }
     return;
   }
 
@@ -477,7 +724,7 @@ async function aplicar(
       await cliente.removerTag(tarefa.id, config.etiqueta);
       feito.push("etiqueta tirada");
     }
-    await cliente.comentarTarefa(tarefa.id, comentarioDaConferencia(conclusao));
+    await cliente.comentarTarefa(tarefa.id, comentarioDaConferencia(conclusao, opcoes));
     feito.push("comentário");
   } catch (erro) {
     r.falhas.push(`${tarefa.id}: não consegui escrever no ClickUp (${mensagem(erro)})`);
@@ -509,7 +756,7 @@ async function registrarRodada(agora: Date, rodada: RodadaDeExtras) {
     });
     const somado = somarAoDia(lerResumoAnterior(anterior?.detalhe), { ...rodada, ultimaEm: agora.toISOString() }, {
       listas: ["aplicadas", "falhas"],
-      contadores: ["conferidas", "preVerificadas", "emConferencia"],
+      contadores: ["conferidas", "preVerificadas", "emConferencia", "manutencao"],
     });
     const dados = {
       resultado: rodada.erro ? "falhou" : Array.isArray(somado.falhas) && somado.falhas.length ? "com falhas" : "conferido",

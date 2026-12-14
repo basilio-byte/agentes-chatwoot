@@ -22,6 +22,23 @@ export const FERIADOS_LOCAIS_PADRAO = ["06/01 Santos Reis", "03/10 Mártires de 
 /** Os produtos de taxa no Conexa (conferidos em 30/11/2026): noite e sábado R$ 65, domingo R$ 85. */
 export const PRODUTOS_DE_TAXA_PADRAO = [2805, 3100, 2804, 3101];
 
+/** Quem pede os extras da manutenção (a task do Pedro, 14/12/2026, nomeia o Fúlvio). */
+export const SOLICITANTES_DA_MANUTENCAO_PADRAO = ["Fúlvio Fernandes Valle"];
+
+/**
+ * Os extras da manutenção (`manutencao.ts`): modo próprio, porque a regra é
+ * nova e escreve em tarefa de outra equipe. ⚠ Nasce em `sombra` mesmo com a
+ * pré-verificação dos extras de reserva já ligada: confere e registra, sem
+ * mexer nas tarefas, até alguém passar para `ligado` na tela.
+ */
+export const manutencaoConfigSchema = z.object({
+  modo: z.enum(["desligado", "sombra", "ligado"]).default("sombra"),
+  /** Quem cria (ou é responsável por) os pedidos, um nome por linha. Vazia, nada é da manutenção. */
+  solicitantes: z.array(z.string().trim().min(2).max(80)).max(30).default(SOLICITANTES_DA_MANUTENCAO_PADRAO),
+});
+
+export type ManutencaoConfig = z.infer<typeof manutencaoConfigSchema>;
+
 export const extrasConfigSchema = z.object({
   modo: z.enum(["sombra", "ligado"]).default("sombra"),
   /** A lista do ClickUp onde o formulário cria os pedidos (💳 Atividades financeiro). */
@@ -40,6 +57,7 @@ export const extrasConfigSchema = z.object({
   produtosDeTaxa: z.array(z.number().int().positive()).min(1).max(20).default(PRODUTOS_DE_TAXA_PADRAO),
   /** Até onde a rodada olha para trás nas tarefas da lista. */
   diasParaTras: z.number().int().min(7).max(120).default(60),
+  manutencao: manutencaoConfigSchema.prefault({}),
 });
 
 export type ExtrasConfig = z.infer<typeof extrasConfigSchema>;
@@ -56,6 +74,11 @@ export function lerConfigExtras(bruto: unknown): ExtrasConfig {
  */
 export function configDoFormulario(
   ler: (campo: string) => string | null,
+  /**
+   * A config gravada agora. ⚠ Formulário aberto antes dos campos da manutenção
+   * não os manda: sem isto, salvá-lo voltaria a manutenção para o padrão.
+   */
+  atual: ExtrasConfig = lerConfigExtras(null),
 ): { config: ExtrasConfig } | { erro: string } {
   const valor = (campo: string) => (ler(campo) ?? "").replace(/\r\n/g, "\n").trim();
   const linhas = (campo: string) =>
@@ -88,9 +111,17 @@ export function configDoFormulario(
     feriadosLocais: feriados,
     produtosDeTaxa: [...new Set(produtos)],
     diasParaTras: Number(valor("diasParaTras") || Number.NaN),
+    manutencao: {
+      modo: ler("manutencaoModo") === null ? atual.manutencao.modo : valor("manutencaoModo"),
+      solicitantes:
+        ler("manutencaoSolicitantes") === null
+          ? atual.manutencao.solicitantes
+          : [...new Set(linhas("manutencaoSolicitantes"))],
+    },
   });
   if (!lido.success) {
-    const campo = String(lido.error.issues[0]?.path?.[0] ?? "");
+    const caminho = lido.error.issues[0]?.path ?? [];
+    const campo = caminho[0] === "manutencao" ? `manutencao.${String(caminho[1] ?? "")}` : String(caminho[0] ?? "");
     const rotulo: Record<string, string> = {
       modo: "Modo",
       listaId: "Lista do ClickUp (só o número)",
@@ -99,6 +130,8 @@ export function configDoFormulario(
       feriadosLocais: "Feriados",
       produtosDeTaxa: "Produtos de taxa",
       diasParaTras: "Dias para trás (inteiro, de 7 a 120)",
+      "manutencao.modo": "Extras da manutenção: modo",
+      "manutencao.solicitantes": "Extras da manutenção: quem pede (um nome por linha, até 30)",
     };
     return { erro: `${rotulo[campo] ?? campo}: valor inválido ou em branco.` };
   }

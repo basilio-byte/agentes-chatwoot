@@ -50,6 +50,38 @@ describe("config dos extras", () => {
     });
   });
 
+  describe("extras da manutenção", () => {
+    it("nascem em sombra, com o Fúlvio como quem pede — inclusive na config que já estava gravada", () => {
+      expect(lerConfigExtras(null).manutencao).toEqual({ modo: "sombra", solicitantes: ["Fúlvio Fernandes Valle"] });
+      const gravada = lerConfigExtras({ modo: "ligado", prestadores: ["Ana Teste"], etiqueta: "pré verificado" });
+      expect(gravada.modo).toBe("ligado");
+      expect(gravada.prestadores).toEqual(["Ana Teste"]);
+      expect(gravada.manutencao.modo).toBe("sombra");
+    });
+
+    it("lê o modo e quem pede do formulário", () => {
+      const lido = configDoFormulario(
+        formulario({ ...BASE, manutencaoModo: "ligado", manutencaoSolicitantes: "Fúlvio Teste\r\nOutra Pessoa\r\n" }),
+      );
+      expect("config" in lido && lido.config.manutencao).toEqual({
+        modo: "ligado",
+        solicitantes: ["Fúlvio Teste", "Outra Pessoa"],
+      });
+    });
+
+    it("⚠ o formulário aberto antes dos campos novos não volta a manutenção para o padrão", () => {
+      const atual = lerConfigExtras({ manutencao: { modo: "ligado", solicitantes: ["Fúlvio Teste"] } });
+      const lido = configDoFormulario(formulario(BASE), atual);
+      expect("config" in lido && lido.config.manutencao).toEqual({ modo: "ligado", solicitantes: ["Fúlvio Teste"] });
+    });
+
+    it("modo que não existe é recusado, dizendo qual campo", () => {
+      expect(configDoFormulario(formulario({ ...BASE, manutencaoModo: "talvez" }))).toEqual({
+        erro: expect.stringContaining("Extras da manutenção: modo"),
+      });
+    });
+  });
+
   it("modo ligado só vem do formulário, por escolha", () => {
     const lido = configDoFormulario(formulario({ ...BASE, modo: "ligado" }));
     expect("config" in lido && lido.config.modo).toBe("ligado");

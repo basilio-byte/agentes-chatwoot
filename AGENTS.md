@@ -2299,6 +2299,54 @@ conferia tudo à mão. Regras puras e testadas em `extras/regras.ts` e
 - **Sem dado de cliente**: o pedido guarda o NÚMERO do cliente no Conexa, o nome
   de quem fez o extra (é da equipe) e o link da tarefa.
 
+#### Extras da manutenção (14/12/2026)
+
+Task do Pedro "AUTOMAÇÃO - SOLICITAÇÃO DE EXTRAS (manutenção)". O Fúlvio, que cuida
+da manutenção, cria na MESMA lista um pedido por trabalhador e por dia: título com o
+nome de quem fez ("Fábio Silva"), descrição "Extra dia 08/12" + os serviços, R$ 150,
+às vezes fotos e vídeos, e põe a etiqueta `verificado`. Até aqui ficavam "fora do
+escopo" ("sem cliente informado"). Regras puras e testadas em `extras/manutencao.ts`;
+o ramo na rodada é `conferirDaManutencao`, em `conferir.ts`.
+
+- **Quem é da manutenção** (`ehExtraDeManutencao`): sem ID CLIENTE, a palavra "extra"
+  no título ou na descrição, e um dos `manutencao.solicitantes` (padrão: o Fúlvio)
+  como criador OU responsável. ⚠ Pelo formulário a tarefa nasce como **ClickBot**
+  (`creator.id: -1`) com ele de responsável: só o criador deixaria metade de fora.
+  Agrupadora ("Extras Manutenção"), bônus, reembolso, comissão e DL ficam de fora.
+  "Telhado 12 e 13" e os pagamentos de serviço do Fúlvio não têm "extra" e ficam fora.
+- ⚠⚠ **O `verificado` aqui é o GATILHO, não o freio.** No extra de reserva ele é a
+  marca do analista e a rodada não mexe na tarefa que o tem; no da manutenção é o
+  Fúlvio dizendo que o trabalho foi feito, e é a partir dele que se confere
+  (`aplicar` com `manutencao: true`). Sem a etiqueta, o pedido só é registrado
+  ("fora", com o motivo) para a repetição de quem vier depois. Quem diz que o
+  financeiro já cuidou é o status sair de "solicitado".
+- **O que confere:** a data da descrição bate com a "Data da Tarefa" e não está depois
+  do dia do pedido (São Paulo) nem a mais de 45 dias antes; a descrição diz o serviço;
+  há foto, vídeo ou documento anexado; e o mesmo trabalhador não tem pedido ANTERIOR,
+  não suspenso, para o mesmo dia (repetido). Avisos (não bloqueiam): a mesma descrição
+  de serviço do mesmo trabalhador em outro dia, e o mesmo arquivo (nome + tamanho) num
+  extra de OUTRO dia. O valor não é conferido: ninguém deu a régua.
+- ⚠ **A mesma pessoa** (`mesmaPessoa`): primeiro nome igual (sem acento) e os
+  sobrenomes do nome curto contidos no longo — "Fábio Silva" = "Fábio Silva Felipe".
+  ⚠ NUNCA só por sobrenome: Fábio e Fabrício são "Silva Felipe" os dois, e o
+  `prestadorDoPedido` do extra de reserva (dois sobrenomes) juntaria os dois.
+- ⚠ **A mesma foto no MESMO dia é normal**: quem trabalhou junto recebe as mesmas
+  fotos (Fábio e Fabricio em 05, 08 e 09/12/2026). Só outro dia vira aviso.
+- **Os anexos exigem ler a tarefa uma a uma** (a listagem não os traz): no máximo
+  `MANUTENCAO_POR_RODADA` (15) por rodada, porque o token do ClickUp é o dos agentes.
+  A primeira rodada depois do deploy levanta o histórico de 60 dias aos poucos.
+- **A repetição lê o que está guardado** (`PedidoDeExtra` com `tipo = manutencao`),
+  com o status de agora; o que está na janela lida e sumiu da lista (apagado,
+  arquivado) não conta, senão o pedido refeito sairia repetido.
+- **Modo próprio** (`config.manutencao.modo`: desligado · sombra · ligado), separado do
+  extra de reserva, e ⚠ **nasce em sombra** mesmo com a reserva já ligada. Ligado:
+  etiqueta `pré verificado` no que passou, comentário nos dois, uma vez por conclusão.
+  Desligado é o comportamento de antes (fora do escopo).
+- ⚠ O formulário aberto antes dos campos novos não os manda: `configDoFormulario`
+  recebe a config gravada e mantém a da manutenção (tem teste).
+- Prévia nos 10 pedidos em "solicitado" em 14/12: 4 passam; 4 sem nenhum anexo; 2 com
+  a "Data da Tarefa" em 05/11/2026 para o extra de 05/12 (Fábio e Fabricio).
+
 ### Renovação de contratos: a leva do mês e o retrato do valor
 
 Pedido do Diego (task 17twvjx0tky, OKR de novembro/2026). Fase 1 no ar desde

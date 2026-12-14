@@ -19,6 +19,7 @@ type TarefaCrua = {
   tags: { name: string }[];
   url: string;
   creator: { id: number; username: string };
+  assignees?: { id: number; username: string }[];
   campos: Record<string, string>;
   parent?: string;
 };
@@ -35,6 +36,8 @@ let conexaFalha: boolean;
 let idasAoConexa: number;
 let escritas: string[];
 let opcoesDaListagem: Record<string, unknown>[];
+let anexosPorTarefa: Record<string, { mimetype: string; title?: string; size?: number }[]>;
+let leiturasDeTarefa: string[];
 
 vi.mock("@/lib/db", () => ({
   db: {
@@ -44,8 +47,13 @@ vi.mock("@/lib/db", () => ({
         const todas = [...pedidos.values()];
         const ids = (where.tarefaId as { in?: string[]; not?: string } | undefined) ?? {};
         if (ids.in) return todas.filter((l) => ids.in!.includes(l.tarefaId));
+        const situacao = where.situacao as { not?: string } | undefined;
         return todas.filter(
-          (l) => l.data === where.data && l.situacao !== "fora" && l.tarefaId !== ids.not,
+          (l) =>
+            (where.tipo === undefined || (l.tipo ?? "reserva") === where.tipo) &&
+            (where.data === undefined || l.data === where.data) &&
+            (situacao?.not === undefined || l.situacao !== situacao.not) &&
+            (ids.not === undefined || l.tarefaId !== ids.not),
         );
       },
       upsert: async ({ where, create, update }: { where: { tarefaId: string }; create: Linha; update: Linha }) => {
@@ -96,6 +104,10 @@ vi.mock("@/server/integrations/clickup/sistema", () => ({
       comentarTarefa: async (id: string) => {
         escritas.push(`comentário ${id}`);
       },
+      obterTarefa: async (id: string) => {
+        leiturasDeTarefa.push(id);
+        return { id, attachments: anexosPorTarefa[id] ?? [] };
+      },
     },
   }),
 }));
@@ -144,6 +156,8 @@ beforeEach(() => {
   resumos = new Map();
   escritas = [];
   opcoesDaListagem = [];
+  anexosPorTarefa = {};
+  leiturasDeTarefa = [];
   idasAoConexa = 0;
   conexaFalha = false;
   // Sábado 28/11/2026: R$ 65 por turno.
@@ -299,6 +313,167 @@ describe("rodada dos extras", () => {
       const r = await rodar();
       expect(r.conferidas).toBe(1);
       expect(pedidos.get("semcliente")?.situacao).toBe("conferir");
+    });
+  });
+
+  describe("extras da manutenção (Pedro, 14/12/2026)", () => {
+    const FULVIO = { id: 82003659, username: "Fúlvio Fernandes Valle" };
+    // Pedidos de 10/12 (quinta, 16h52 em São Paulo) para os dias 08 e 09.
+    const PEDIDO = new Date("2026-12-10T19:52:00Z");
+    const AGORA_M = new Date("2026-12-10T20:30:00Z");
+    const rodarM = () => conferirPedidosDeExtra(AGORA_M, { esperar: true, forcar: true, pausa: 0 });
+
+    const manut = (id: string, sobre: Partial<TarefaCrua> = {}, campos: Record<string, string> = {}) =>
+      tarefa(
+        id,
+        {
+          "Data da Tarefa": "08/12/2026",
+          "VALOR [FINANCEIRO]": "150",
+          "CENTRO DE CUSTO [FINANCEIRO]": "SEAHUB",
+          "CATEGORIA DESPESAS [CADASTRO]": "Investimento",
+          ...campos,
+        },
+        {
+          name: "Fábio Teste",
+          text_content: "Extra dia 08/12/2026\nFechamento do teto da sala 01;",
+          date_created: String(PEDIDO.getTime()),
+          tags: [{ name: "verificado" }],
+          creator: FULVIO,
+          assignees: [{ id: 1, username: "Laercio Teste" }, FULVIO],
+          ...sobre,
+        },
+      );
+
+    beforeEach(() => {
+      tarefas = [];
+      anexosPorTarefa = {};
+    });
+
+    it("em sombra (o padrão, mesmo com o extra de reserva ligado): confere e registra, sem escrever e sem Conexa", async () => {
+      config = { enabled: true, config: { modo: "ligado" } };
+      tarefas = [manut("m1")];
+      anexosPorTarefa.m1 = [{ mimetype: "image/jpeg" }];
+      const r = await rodarM();
+      expect(r).toMatchObject({ conferidas: 1, manutencao: 1, preVerificadas: 1, foraDoEscopo: 0 });
+      expect(pedidos.get("m1")).toMatchObject({
+        tipo: "manutencao",
+        situacao: "pre_verificado",
+        prestador: "Fábio Teste",
+        data: "2026-12-08",
+        anexos: 1,
+        servicos: "Fechamento do teto da sala 01",
+      });
+      expect(leiturasDeTarefa).toEqual(["m1"]);
+      expect(escritas).toEqual([]);
+      expect(idasAoConexa).toBe(0);
+    });
+
+    it("sem a etiqueta verificado, só registra (fora), sem ler a tarefa", async () => {
+      tarefas = [manut("m1", { tags: [] })];
+      const r = await rodarM();
+      expect(r).toMatchObject({ conferidas: 0, aguardandoVerificado: 1 });
+      expect(pedidos.get("m1")).toMatchObject({ tipo: "manutencao", situacao: "fora", prestador: "Fábio Teste" });
+      expect(leiturasDeTarefa).toEqual([]);
+    });
+
+    it("ligado: o 'verificado' do Fúlvio é o gatilho, não o freio — etiqueta e comentário uma vez", async () => {
+      config = { enabled: true, config: { modo: "sombra", manutencao: { modo: "ligado" } } };
+      tarefas = [
+        manut("m1"),
+        manut("m2", { name: "Ricardo Exemplo", text_content: "Extra dia 08/12/2026\nEmassamento da loja 06." }),
+      ];
+      anexosPorTarefa.m1 = [{ mimetype: "video/mp4" }];
+      await rodarM();
+      expect(escritas).toEqual(["tag+ m1 pré verificado", "comentário m1", "comentário m2"]);
+      expect(pedidos.get("m2")?.situacao).toBe("conferir");
+
+      reiniciarRelogioDosExtras();
+      escritas = [];
+      leiturasDeTarefa = [];
+      await rodarM();
+      expect(escritas).toEqual([]);
+      // m2 está para conferir, mas foi conferido agora: não relê a tarefa.
+      expect(leiturasDeTarefa).toEqual([]);
+    });
+
+    it("ligado: fora de 'solicitado' (o financeiro já aprovou) não escreve", async () => {
+      config = { enabled: true, config: { manutencao: { modo: "ligado" } } };
+      tarefas = [manut("m1", { status: { status: "aprovado" } })];
+      anexosPorTarefa.m1 = [{ mimetype: "image/jpeg" }];
+      await rodarM();
+      expect(escritas).toEqual([]);
+      expect(pedidos.get("m1")?.aplicacao).toMatch(/aprovado/);
+    });
+
+    it("o mesmo trabalhador para o mesmo dia, em outra tarefa: o segundo pedido é o repetido", async () => {
+      tarefas = [
+        manut("m1", { date_created: String(PEDIDO.getTime() - 3600_000) }),
+        manut("m2", { name: "FÁBIO TESTE FELIPE" }),
+        manut("m3", { name: "Fabrício Teste Felipe" }),
+      ];
+      for (const id of ["m1", "m2", "m3"]) anexosPorTarefa[id] = [{ mimetype: "image/jpeg" }];
+      await rodarM();
+      expect(pedidos.get("m1")?.situacao).toBe("pre_verificado");
+      expect(pedidos.get("m2")?.situacao).toBe("conferir");
+      expect((pedidos.get("m2")?.problemas as string[])[0]).toMatch(/^pedido repetido: .*\/t\/m1/);
+      // O Fabrício não é o Fábio.
+      expect(pedidos.get("m3")?.situacao).toBe("pre_verificado");
+    });
+
+    it("a mesma foto num pedido de outro dia vira aviso, lida do que a rodada guardou", async () => {
+      tarefas = [
+        manut("m1", { date_created: String(PEDIDO.getTime() - 3600_000) }),
+        manut(
+          "m2",
+          { name: "Leonardo Exemplo", text_content: "Extra dia 09/12/2026\nEmassamento da loja 06." },
+          { "Data da Tarefa": "09/12/2026" },
+        ),
+      ];
+      anexosPorTarefa.m1 = [{ mimetype: "image/jpeg", title: "77AB.jpg", size: 1234 }];
+      anexosPorTarefa.m2 = [{ mimetype: "image/jpeg", title: "77AB.jpg", size: 1234 }];
+      await rodarM();
+      expect(pedidos.get("m1")).toMatchObject({ situacao: "pre_verificado", anexosChaves: ["77ab.jpg|1234"] });
+      expect(pedidos.get("m2")?.situacao).toBe("pre_verificado");
+      expect((pedidos.get("m2")?.avisos as string[])[0]).toMatch(/^anexo repetido de outro dia: 1 arquivo no extra de Fábio Teste em 08\/12\/2026/);
+    });
+
+    it("a tarefa apagada não deixa o pedido refeito como repetido", async () => {
+      pedidos.set("apagada", {
+        tarefaId: "apagada",
+        tipo: "manutencao",
+        tarefaUrl: "https://app.clickup.com/t/apagada",
+        tarefaCriadaEm: new Date(PEDIDO.getTime() - 3600_000),
+        status: "solicitado",
+        prestador: "Fábio Teste",
+        data: "2026-12-08",
+        servicos: null,
+        situacao: "pre_verificado",
+      });
+      tarefas = [manut("m1")];
+      anexosPorTarefa.m1 = [{ mimetype: "image/jpeg" }];
+      await rodarM();
+      expect(pedidos.get("m1")?.situacao).toBe("pre_verificado");
+    });
+
+    it("lê no máximo 15 tarefas uma a uma por rodada; o resto fica para a seguinte", async () => {
+      tarefas = Array.from({ length: 17 }, (_, i) =>
+        manut(`m${i}`, { name: `Pessoa${String.fromCharCode(65 + i)} Teste` }),
+      );
+      const r = await rodarM();
+      expect(leiturasDeTarefa).toHaveLength(15);
+      expect(r.adiadas).toBe(2);
+      reiniciarRelogioDosExtras();
+      await rodarM();
+      expect(leiturasDeTarefa).toHaveLength(17);
+    });
+
+    it("desligado: fica fora do escopo, como antes", async () => {
+      config = { enabled: true, config: { manutencao: { modo: "desligado" } } };
+      tarefas = [manut("m1")];
+      const r = await rodarM();
+      expect(r.foraDoEscopo).toBe(1);
+      expect(pedidos.get("m1")).toMatchObject({ tipo: "reserva", situacao: "fora" });
+      expect(leiturasDeTarefa).toEqual([]);
     });
   });
 

@@ -1892,7 +1892,7 @@ const verPedidosDeExtra = ferramenta({
   name: "ver_pedidos_de_extra",
   title: "Ver a pré-verificação dos extras",
   description:
-    "A pré-verificação dos pedidos de extra (freela) da lista 💳 Atividades financeiro do ClickUp: se está ligada e em que modo (sombra só registra; ligado põe a etiqueta e comenta na tarefa), quantos pedidos passaram, quantos ficaram para conferir e quantos estão fora do escopo (obra, comissão, DL, evento interno), as últimas rodadas e, por pedido, dia, turno, quem fez, cliente do Conexa, valor, o que não bateu (reserva, tabela da taxa, repetição) e os avisos (taxa não lançada ao cliente).",
+    "A pré-verificação dos pedidos de extra (freela) da lista 💳 Atividades financeiro do ClickUp, nos dois tipos: o extra de RESERVA de cliente (conferido contra o Conexa) e o extra da MANUTENÇÃO (o que o Fúlvio pede para a equipe dele, conferido depois da etiqueta 'verificado': data, serviço descrito, anexos e o mesmo trabalhador no mesmo dia). Diz se está ligada e em que modo cada tipo está (sombra só registra; ligado põe a etiqueta e comenta na tarefa), quantos pedidos passaram, ficaram para conferir ou estão fora do escopo (obra, comissão, DL, evento interno, manutenção ainda sem 'verificado'), as últimas rodadas e, por pedido, tipo, dia, turno, quem fez, cliente do Conexa, valor, serviço, anexos, o que não bateu e os avisos.",
   papel: UserRole.VIEWER,
   anotacoes: CONSULTA,
   entrada: z.strictObject({
@@ -1900,15 +1900,19 @@ const verPedidosDeExtra = ferramenta({
       .enum(["todas", "pre_verificado", "conferir", "fora"])
       .optional()
       .describe('Quais pedidos devolver. Padrão "todas" (sem os de fora do escopo).'),
+    tipo: z
+      .enum(["todos", "reserva", "manutencao"])
+      .optional()
+      .describe('Extra de reserva de cliente, da manutenção, ou os dois. Padrão "todos".'),
     limite: z.number().int().min(1).max(100).optional().describe("Quantos pedidos devolver. Padrão 30."),
   }),
-  async executar({ situacao, limite }) {
+  async executar({ situacao, tipo, limite }) {
     const integracao = await db.integration.findUnique({
       where: { provider: IntegrationProvider.EXTRAS },
       select: { enabled: true, config: true },
     });
     const config = lerConfigExtras(integracao?.config);
-    const leitura = await lerPedidosDeExtra({ situacao: situacao ?? "todas", limite: limite ?? 30 });
+    const leitura = await lerPedidosDeExtra({ situacao: situacao ?? "todas", tipo: tipo ?? "todos", limite: limite ?? 30 });
 
     return responder({
       ligado: integracao?.enabled ?? false,
@@ -1921,7 +1925,18 @@ const verPedidosDeExtra = ferramenta({
       etiqueta: config.etiqueta,
       prestadoresCadastrados: config.prestadores.length,
       feriadosLocais: config.feriadosLocais,
+      manutencao: {
+        modo: config.manutencao.modo,
+        aviso:
+          config.manutencao.modo === "desligado"
+            ? "DESLIGADA: os extras da manutenção ficam fora do escopo, como antes."
+            : config.manutencao.modo === "sombra"
+              ? "Modo SOMBRA: confere e registra os extras da manutenção, sem mexer nas tarefas."
+              : undefined,
+        solicitantes: config.manutencao.solicitantes,
+      },
       porSituacao: leitura.porSituacao,
+      porTipo: leitura.porTipo,
       rodadas: leitura.rodadas.map((r) => ({ ...r, ultimaEm: r.ultimaEm ? quando(r.ultimaEm) : null })),
       pedidos: leitura.pedidos.map((p) => ({
         ...p,

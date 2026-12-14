@@ -45,6 +45,8 @@ export type TarefaDoPedido = {
   tags: string[];
   url: string | null;
   criador: { id: number | null; nome: string | null };
+  /** Os responsáveis da tarefa (nome de cada um). O formulário cria como ClickBot. */
+  responsaveis?: string[];
   /** Nome do campo → valor legível (lista já traduzida para o nome da opção). */
   campos: Record<string, string>;
   /**
@@ -76,14 +78,14 @@ export const VALOR_DOMINGO_E_FERIADO = 85;
 
 const STATUS_CANCELADOS = new Set(["cancelled", "billedcancelled"]);
 
-function semAcento(texto: string) {
+export function semAcento(texto: string) {
   return texto
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase();
 }
 
-function palavras(texto: string): string[] {
+export function palavras(texto: string): string[] {
   return semAcento(texto)
     .split(/[^a-z0-9]+/)
     .filter((p) => p.length >= 2);
@@ -582,11 +584,12 @@ export function conferirPedido(args: {
 }
 
 /** O comentário que vai na tarefa, no modo ligado. */
-export function comentarioDaConferencia(c: Conferencia): string {
+export function comentarioDaConferencia(c: Conferencia, opcoes: { manutencao?: boolean } = {}): string {
+  const titulo = opcoes.manutencao
+    ? "🤖 Pré-verificação automática do extra da manutenção"
+    : "🤖 Pré-verificação automática";
   const linhas = [
-    c.situacao === "pre_verificado"
-      ? "🤖 Pré-verificação automática: confere."
-      : "🤖 Pré-verificação automática: precisa de conferência.",
+    c.situacao === "pre_verificado" ? `${titulo}: confere.` : `${titulo}: precisa de conferência.`,
     ...c.problemas.map((p) => `❌ ${p}`),
     ...c.provas.map((p) => `✅ ${p}`),
     ...c.avisos.map((a) => `⚠️ Para investigar: ${a}`),

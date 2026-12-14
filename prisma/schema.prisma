@@ -1785,6 +1785,8 @@ model PedidoDeExtra {
   tarefaCriadaEm DateTime
   /// O status da tarefa no ClickUp na última leitura.
   status         String?
+  /// reserva | manutencao (o extra que o Fúlvio pede para a equipe dele, 14/12/2026)
+  tipo           String    @default("reserva")
   prestador      String?
   /// O dia do extra, `AAAA-MM-DD`.
   data           String?
@@ -1793,6 +1795,12 @@ model PedidoDeExtra {
   clienteId      Int?
   valorCentavos  Int?
   centroDeCusto  String?
+  /// Extra da manutenção: os serviços da descrição, numa linha.
+  servicos       String?
+  /// Extra da manutenção: quantos anexos a tarefa tinha na última conferência.
+  anexos         Int?
+  /// Extra da manutenção: `nome|bytes` de cada anexo, para achar a mesma foto em outro dia.
+  anexosChaves   Json      @default("[]")
   /// pre_verificado | conferir | fora
   situacao       String
   motivoFora     String?
@@ -1813,4 +1821,5 @@ model PedidoDeExtra {
   @@index([situacao, tarefaCriadaEm])
   @@index([clienteId, data])
   @@index([data])
+  @@index([tipo, data])
 }

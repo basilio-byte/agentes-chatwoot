@@ -12,6 +12,8 @@ export type ValoresExtras = {
   feriadosLocais: string;
   produtosDeTaxa: string;
   diasParaTras: string;
+  manutencaoModo: "desligado" | "sombra" | "ligado";
+  manutencaoSolicitantes: string;
 };
 
 export function ExtrasConfigForm({
@@ -76,6 +78,39 @@ export function ExtrasConfigForm({
       >
         <Textarea name="feriadosLocais" rows={4} defaultValue={valores.feriadosLocais} disabled={somenteLeitura} />
       </Field>
+
+      <div className="space-y-4 border-t border-line pt-5">
+        <h3 className="text-sm font-medium">Extras da manutenção</h3>
+        <p className="text-sm text-muted">
+          O pedido que quem cuida da manutenção cria para a equipe dele (título com o nome de quem
+          fez, “Extra dia …” na descrição) é conferido depois que ele põe a etiqueta “verificado”: a
+          data, o serviço descrito, os anexos e o mesmo trabalhador pedido duas vezes para o mesmo
+          dia. Sem Conexa.
+        </p>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field
+            label="Modo"
+            hint="Separado do extra de reserva. Em sombra, registra o que faria sem mexer nas tarefas."
+          >
+            <Select name="manutencaoModo" defaultValue={valores.manutencaoModo} disabled={somenteLeitura}>
+              <option value="desligado">Desligado — fica fora do escopo, como antes</option>
+              <option value="sombra">Sombra — só registra</option>
+              <option value="ligado">Ligado — etiqueta e comentário na tarefa</option>
+            </Select>
+          </Field>
+          <Field
+            label="Quem pede os extras da manutenção"
+            hint="Um nome por linha, como está no ClickUp. Vale quem criou a tarefa ou é responsável por ela."
+          >
+            <Textarea
+              name="manutencaoSolicitantes"
+              rows={2}
+              defaultValue={valores.manutencaoSolicitantes}
+              disabled={somenteLeitura}
+            />
+          </Field>
+        </div>
+      </div>
 
       {estado.erro ? <Aviso tone="danger">{estado.erro}</Aviso> : null}
       {estado.ok ? <Aviso tone="success">{estado.ok}</Aviso> : null}
