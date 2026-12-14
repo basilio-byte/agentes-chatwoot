@@ -420,6 +420,57 @@ describe("rodada dos extras", () => {
       expect(pedidos.get("m3")?.situacao).toBe("pre_verificado");
     });
 
+    it("⚠ data divergente entre o campo e a descrição não vira 'repetido', nem dele nem contra ele", async () => {
+      tarefas = [
+        // O mais antigo diz 07/12 na descrição e 08/12 no campo: não se sabe o dia.
+        manut("m1", { date_created: String(PEDIDO.getTime() - 7200_000), text_content: "Extra dia 07/12/2026\nPintura." }),
+        // O do meio é o 08/12 certo: o incerto antes dele não o acusa.
+        manut("m2", { date_created: String(PEDIDO.getTime() - 3600_000) }),
+        // O mais novo, incerto de novo, depois do 08/12 certo: também não é acusado.
+        manut("m3", { text_content: "Extra dia 09/12/2026\nEmassamento." }),
+      ];
+      for (const id of ["m1", "m2", "m3"]) anexosPorTarefa[id] = [{ mimetype: "image/jpeg" }];
+      await rodarM();
+      expect(pedidos.get("m1")).toMatchObject({
+        situacao: "conferir",
+        problemas: ["a data da descrição (07/12/2026) não confere com a Data da Tarefa (08/12/2026)"],
+      });
+      expect(pedidos.get("m2")).toMatchObject({ situacao: "pre_verificado", problemas: [] });
+      expect(pedidos.get("m3")).toMatchObject({
+        situacao: "conferir",
+        problemas: ["a data da descrição (09/12/2026) não confere com a Data da Tarefa (08/12/2026)"],
+      });
+    });
+
+    it("o 'repetido' gravado antes da regra é reconferido só quando a data diverge, e uma vez só", async () => {
+      tarefas = [manut("m1", { date_created: String(PEDIDO.getTime() - 3600_000) }), manut("m2")];
+      for (const id of ["m1", "m2"]) anexosPorTarefa[id] = [{ mimetype: "image/jpeg" }];
+      await rodarM();
+      expect(pedidos.get("m2")?.situacao).toBe("conferir");
+
+      // Sem mudança, nada é relido: o repetido de verdade não entra em laço.
+      leiturasDeTarefa = [];
+      reiniciarRelogioDosExtras();
+      await rodarM();
+      expect(leiturasDeTarefa).toEqual([]);
+
+      // A descrição do m1 passa a dizer outro dia: o m2, que não mudou, é relido e deixa de ser repetido.
+      tarefas = [
+        manut("m1", { date_created: String(PEDIDO.getTime() - 3600_000), text_content: "Extra dia 07/12/2026\nPintura." }),
+        manut("m2"),
+      ];
+      leiturasDeTarefa = [];
+      reiniciarRelogioDosExtras();
+      await rodarM();
+      expect(leiturasDeTarefa.sort()).toEqual(["m1", "m2"]);
+      expect(pedidos.get("m2")).toMatchObject({ situacao: "pre_verificado", problemas: [] });
+
+      leiturasDeTarefa = [];
+      reiniciarRelogioDosExtras();
+      await rodarM();
+      expect(leiturasDeTarefa).toEqual([]);
+    });
+
     it("a mesma foto num pedido de outro dia vira aviso, lida do que a rodada guardou", async () => {
       tarefas = [
         manut("m1", { date_created: String(PEDIDO.getTime() - 3600_000) }),

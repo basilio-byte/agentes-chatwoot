@@ -281,6 +281,12 @@ async function rodar(agora: Date, config: ExtrasConfig, pausa: number): Promise<
     lidasUmaAUma: 0,
     historico: null,
     statusAgora: new Map(tarefas.map((t) => [t.id, t.status])),
+    datasIncertas: new Set(
+      tarefas
+        .filter((t) => ehExtraDeManutencao(t, config.manutencao.solicitantes))
+        .filter((t) => lerExtraDeManutencao(t).dataIncerta)
+        .map((t) => t.id),
+    ),
     desde,
   };
 
@@ -433,6 +439,12 @@ type RodadaDaManutencao = {
   historico: Map<string, OutroDaManutencao> | null;
   /** O status de cada tarefa lida nesta rodada: o da linha gravada pode estar velho. */
   statusAgora: Map<string, string | null>;
+  /**
+   * Os pedidos da janela lida cuja data diverge entre o campo e a descrição.
+   * Calculado da tarefa de agora, sem coluna: o pedido de fora da janela não é
+   * de um dia que um pedido novo possa repetir.
+   */
+  datasIncertas: Set<string>;
   /** O começo da janela lida: pedido mais novo que isso que sumiu da lista foi apagado. */
   desde: number;
 };
@@ -490,12 +502,22 @@ async function conferirDaManutencao(
   }
 
   const pendente = antes && (antes.situacao === "conferir" || lista(antes.avisos).length > 0);
+  // A repetição gravada antes da regra da data divergente (14/12/2026): reconfere
+  // só esse pedido, e não a fila inteira — subir a versão releria todos, e os
+  // pedidos novos, que são os últimos da fila, esperariam mais uma hora. Depois
+  // de reconferido, o "repetido" some e a condição não volta a valer.
+  const repeticaoPelaData = lista(antes?.problemas).some(
+    (p) =>
+      p.startsWith("pedido repetido") &&
+      (pedido.dataIncerta || [...p.matchAll(/\/t\/([a-z0-9]+)/gi)].some((x) => m.datasIncertas.has(x[1]))),
+  );
   const recente = tarefa.criadaEm.getTime() >= agora.getTime() - DIAS_PARA_RECONFERIR * 86_400_000;
   const precisa =
     !antes ||
     antes.tipo !== "manutencao" ||
     antes.situacao === "fora" ||
     antes.assinatura !== assinatura ||
+    repeticaoPelaData ||
     (pendente && recente && agora.getTime() - antes.conferidoEm.getTime() >= RECONFERIR_DEPOIS_MS);
   if (!precisa) {
     if (antes && m.escreve) {
@@ -570,7 +592,8 @@ async function historicoDaManutencao(m: RodadaDaManutencao): Promise<OutroDaManu
   for (const o of m.historico.values()) {
     const lida = m.statusAgora.has(o.tarefaId);
     if (!lida && o.criadaEm.getTime() >= m.desde) continue;
-    vivos.push(lida ? { ...o, status: m.statusAgora.get(o.tarefaId) ?? o.status } : o);
+    const dataIncerta = m.datasIncertas.has(o.tarefaId);
+    vivos.push(lida ? { ...o, status: m.statusAgora.get(o.tarefaId) ?? o.status, dataIncerta } : o);
   }
   return vivos;
 }

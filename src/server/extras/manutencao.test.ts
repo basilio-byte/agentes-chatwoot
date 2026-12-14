@@ -160,6 +160,9 @@ describe("a leitura do pedido", () => {
     expect(p.problemasDeLeitura).toEqual([
       "a data da descrição (08/12/2026) não confere com a Data da Tarefa (07/12/2026)",
     ]);
+    expect(p.dataIncerta).toBe(true);
+    expect(lerExtraDeManutencao(tarefa()).dataIncerta).toBe(false);
+    expect(lerExtraDeManutencao(tarefa({ texto: "Pintura da sala 02" })).dataIncerta).toBe(false);
   });
 
   it("extra no futuro, ou de mais de 45 dias antes, vai para conferência", () => {
@@ -260,6 +263,32 @@ describe("a conferência", () => {
     const fabricio = outro({ tarefaId: "m3", trabalhador: "Fabrício Teste" });
     const c = conferirExtraDeManutencao({ pedido: pedido(), anexos: comFotos, outros: [depois, suspenso, fabricio] });
     expect(c.situacao).toBe("pre_verificado");
+  });
+
+  it("⚠ com a data divergente, a repetição não é acusada (o erro é a data): nem por ele, nem contra ele", () => {
+    // O extra de 19/10 com a "Data da Tarefa" em 17/10 saía "repetido" com o de 17/10 (14/12/2026).
+    const incerto = lerExtraDeManutencao(
+      tarefa({ texto: "Extra dia 09/12/2026\nPintura da sala 02" }, { [CAMPOS.data]: "08/12/2026" }),
+    );
+    expect(incerto.dataIncerta).toBe(true);
+    const doDia = outro({ status: "aprovado" });
+    const c = conferirExtraDeManutencao({ pedido: incerto, anexos: comFotos, outros: [doDia] });
+    expect(c.situacao).toBe("conferir");
+    expect(c.problemas).toEqual([
+      "a data da descrição (09/12/2026) não confere com a Data da Tarefa (08/12/2026)",
+    ]);
+    expect(c.provas.some((x) => x.startsWith("nenhum outro pedido"))).toBe(false);
+
+    // O pedido certo, depois de um com a data divergente no mesmo dia: não é repetido, mas também
+    // não se afirma que não há outro.
+    const certo = conferirExtraDeManutencao({
+      pedido: pedido(),
+      anexos: comFotos,
+      outros: [outro({ status: "aprovado", dataIncerta: true })],
+    });
+    expect(certo.situacao).toBe("pre_verificado");
+    expect(certo.problemas).toEqual([]);
+    expect(certo.provas.some((x) => x.startsWith("nenhum outro pedido"))).toBe(false);
   });
 
   it("a mesma descrição em outro dia do mesmo trabalhador é aviso, não bloqueia", () => {

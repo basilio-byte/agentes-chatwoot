@@ -174,6 +174,12 @@ export type ExtraDeManutencao = {
   valor: number | null;
   centroDeCusto: string | null;
   verificado: boolean;
+  /**
+   * A "Data da Tarefa" e a data da descrição não batem: não se sabe qual é o
+   * dia do extra. A repetição não é conferida por ela (ver
+   * `conferirExtraDeManutencao`).
+   */
+  dataIncerta: boolean;
   /** O que não deu para ler, ou não bate entre o campo e a descrição. */
   problemasDeLeitura: string[];
 };
@@ -192,11 +198,12 @@ export function lerExtraDeManutencao(tarefa: TarefaDoPedido): ExtraDeManutencao 
   const doCampo = datasNoTexto(tarefa.campos[CAMPOS.data] ?? "", tarefa.criadaEm);
   const daDescricao = [...datasNoTexto(tarefa.nome, tarefa.criadaEm), ...datasNoTexto(tarefa.texto, tarefa.criadaEm)];
   const data = doCampo[0] ?? daDescricao[0] ?? null;
+  const dataIncerta = Boolean(doCampo[0] && daDescricao.length > 0 && !daDescricao.includes(doCampo[0]));
 
   if (!data) {
     problemas.push("a data do extra não está escrita (nem na Data da Tarefa, nem na descrição)");
   } else {
-    if (doCampo[0] && daDescricao.length > 0 && !daDescricao.includes(doCampo[0])) {
+    if (dataIncerta) {
       problemas.push(
         `a data da descrição (${diaBr(daDescricao[0])}) não confere com a Data da Tarefa (${diaBr(doCampo[0])})`,
       );
@@ -230,6 +237,7 @@ export function lerExtraDeManutencao(tarefa: TarefaDoPedido): ExtraDeManutencao 
     valor,
     centroDeCusto: tarefa.campos[CAMPOS.centroDeCusto] ?? null,
     verificado: tarefa.tags.some((t) => t.trim().toLowerCase() === ETIQUETA_DO_SOLICITANTE),
+    dataIncerta,
     problemasDeLeitura: problemas,
   };
 }
@@ -285,6 +293,8 @@ export type OutroDaManutencao = {
   servicos: string | null;
   /** As `chaves` dos anexos (vazio se não foram lidos). */
   anexos: string[];
+  /** A data dele diverge entre o campo e a descrição: não serve de prova de repetição. */
+  dataIncerta?: boolean;
 };
 
 function plural(n: number, um: string, varios: string) {
@@ -309,7 +319,12 @@ function curto(texto: string, max = 140) {
  * manutenção. Problema muda a situação para "conferir"; aviso não.
  *
  * - **Repetido**: o mesmo trabalhador já tem pedido para o mesmo dia, feito
- *   ANTES deste (o primeiro é o legítimo), e que não foi suspenso.
+ *   ANTES deste (o primeiro é o legítimo), e que não foi suspenso. ⚠ Não é
+ *   conferido quando a data de um dos dois diverge entre o campo e a
+ *   descrição (pedido do usuário, 14/12/2026): o pedido de 19/10 com a "Data da
+ *   Tarefa" em 17/10 saía "repetido" com o de 17/10, quando o erro era a data.
+ *   A divergência já leva o pedido para conferência e o comentário mostra as
+ *   duas datas.
  * - **Sem anexo**: nenhuma foto, vídeo ou documento na tarefa.
  * - **Descrição copiada** (aviso): a mesma descrição de serviço num extra do
  *   mesmo trabalhador em outro dia. Pode ser o mesmo serviço em dois dias;
@@ -341,7 +356,7 @@ export function conferirExtraDeManutencao(args: {
     provas.push(`extra de ${pedido.trabalhador} em ${diaBr(pedido.data)} (${semana})`);
 
     const anteriores = doMesmo
-      .filter((o) => o.data === pedido.data)
+      .filter((o) => !pedido.dataIncerta && !o.dataIncerta && o.data === pedido.data)
       .filter(
         (o) =>
           o.criadaEm.getTime() < pedido.criadaEm.getTime() ||
@@ -354,7 +369,7 @@ export function conferirExtraDeManutencao(args: {
         .map((o) => `${o.url ?? `#${o.tarefaId}`}${o.status ? ` (${o.status})` : ""}`)
         .join(", ");
       problemas.push(`pedido repetido: ${pedido.trabalhador} já tem extra pedido para ${diaBr(pedido.data)} em ${onde}`);
-    } else {
+    } else if (!pedido.dataIncerta && !doMesmo.some((o) => o.dataIncerta && o.data === pedido.data)) {
       provas.push(`nenhum outro pedido de extra de ${pedido.trabalhador} para ${diaBr(pedido.data)}`);
     }
 

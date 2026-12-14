@@ -2326,6 +2326,14 @@ o ramo na rodada é `conferirDaManutencao`, em `conferir.ts`.
   não suspenso, para o mesmo dia (repetido). Avisos (não bloqueiam): a mesma descrição
   de serviço do mesmo trabalhador em outro dia, e o mesmo arquivo (nome + tamanho) num
   extra de OUTRO dia. O valor não é conferido: ninguém deu a régua.
+- ⚠ **Data divergente não acusa repetição** (pedido do usuário, 14/12/2026). Quando a "Data
+  da Tarefa" e a da descrição não batem, não se sabe o dia do extra: o pedido não é acusado de
+  repetido nem serve para acusar outro (e a prova "nenhum outro pedido" também não sai). Na
+  primeira rodada real, o "Extra dia 19/10" com o campo em 17/10 saía repetido com o de 17/10,
+  quando o erro era a data. A divergência já manda para conferência. O conjunto
+  (`datasIncertas`) é calculado das tarefas da janela lida, sem coluna. ⚠ A versão NÃO subiu:
+  releria a fila inteira (15 por rodada, da mais antiga) e os pedidos novos esperariam mais uma
+  hora; só o pedido com "repetido" gravado cuja data (ou a do citado) diverge é reconferido.
 - ⚠ **A mesma pessoa** (`mesmaPessoa`): primeiro nome igual (sem acento) e os
   sobrenomes do nome curto contidos no longo — "Fábio Silva" = "Fábio Silva Felipe".
   ⚠ NUNCA só por sobrenome: Fábio e Fabrício são "Silva Felipe" os dois, e o
