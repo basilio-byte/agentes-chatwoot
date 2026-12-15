@@ -266,8 +266,8 @@ export default async function RenovacoesPage({
       conteudo: (
         <Card className="space-y-4">
           <p className="text-xs text-muted">
-            Contratos ativos cuja fidelidade já passou e que ninguém fechou. Não dependem da
-            leva escolhida.
+            Contratos ativos cuja fidelidade já passou e que ninguém fechou — os que a última
+            leitura completa do Conexa encontrou assim. Não dependem da leva escolhida.
           </p>
           {leva.atrasados.length ? (
             <Tabela linhas={leva.atrasados} hoje={hoje} />

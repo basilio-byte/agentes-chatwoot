@@ -2389,6 +2389,13 @@ tela `/renovacoes` e a ferramenta `ver_leva_de_renovacao` no MCP.
 - ⚠ **A fidelidade avança 1 ANO (mesmo dia)**, não +365 nem +364 dias como os
   dois fluxos do n8n fazem — o +364 recua um dia a cada ciclo e o +365 erra no
   bissexto.
+- ⚠ **"Fidelidade vencida" é só o que a última leitura COMPLETA releu**
+  (`filtroDosVencidos`, 15/12/2026). O retrato guarda uma linha por leva, e a da leva
+  velha fica: quem renovou ganha a linha da leva nova, e quem acabou deixa a dele. A
+  aba lia toda linha com a fidelidade no passado e mostrava 158 contratos quando eram
+  19. Como a rodada reescreve todo ativo vencido a cada leitura, o corte é o instante
+  da última rodada `conferido` (não da mais recente: a que parou no meio não apaga o
+  que a anterior viu).
 - **A diferença é MENSAL**, como a planilha calcula: no plano anual, dividida
   por 12. Conferido nas linhas reais da aba de fevereiro.
 - ⚠ **"Fora do fluxo" sozinho é alarme falso.** A automação do ClickUp só move

@@ -14,6 +14,7 @@ import {
 import { hostDoConexaDaSeahub } from "./config";
 import {
   diferencaMensal,
+  PROVIDER_RENOVACAO,
   valorAnterior,
   type ContratoDaLeva,
   type ValorAnterior,
@@ -121,6 +122,50 @@ async function tarefasDoFluxo() {
   });
 }
 
+/**
+ * Folga do corte dos vencidos. A rodada grava todas as linhas com o MESMO
+ * instante do desfecho dela; a folga só cobre arredondamento. Linha velha é de
+ * um dia antes, no mínimo.
+ */
+export const FOLGA_DO_CORTE_MS = 60_000;
+
+/**
+ * Quais linhas do retrato são "fidelidade vencida": a fidelidade já passou E a
+ * última leitura COMPLETA do Conexa releu o contrato.
+ *
+ * ⚠⚠ **O retrato guarda uma linha por LEVA, e a linha velha fica.** O contrato
+ * que renovou ganha a linha da leva nova (a fidelidade avançou), e a da leva de
+ * antes continua lá, com a fidelidade no passado; o contrato que acabou também
+ * deixa a dele. Sem o corte, a aba mostrava tudo isso como vencido: em
+ * 15/12/2026 eram 158 na aba e só 19 de verdade (ativos e vencidos, relidos
+ * naquele dia). A rodada reescreve TODO ativo vencido a cada leitura
+ * (`atrasados`), então "relido na última leitura completa" é "ainda ativo e
+ * ainda vencido".
+ *
+ * O corte é o instante da última rodada COMPLETA (`resultado: conferido`), não o
+ * da mais recente: numa leitura que parou no meio, o contrato que ela não
+ * alcançou continua valendo pela anterior. Sem rodada completa nenhuma (banco
+ * novo), não corta.
+ */
+export function filtroDosVencidos(hoje: string, ultimaLeituraCompleta: Date | null) {
+  return {
+    fidelidade: { lt: hoje },
+    ...(ultimaLeituraCompleta
+      ? { lidoEm: { gte: new Date(ultimaLeituraCompleta.getTime() - FOLGA_DO_CORTE_MS) } }
+      : {}),
+  };
+}
+
+/** O instante da última rodada do retrato que leu o Conexa INTEIRO. */
+async function ultimaLeituraCompleta(): Promise<Date | null> {
+  const rodada = await db.webhookEvent.findFirst({
+    where: { provider: PROVIDER_RENOVACAO, externalId: { startsWith: "rodada:" }, resultado: "conferido" },
+    orderBy: { processedAt: "desc" },
+    select: { processedAt: true },
+  });
+  return rodada?.processedAt ?? null;
+}
+
 /** O mês da leva que a tela abre por padrão: o PRÓXIMO, que é o que está em jogo. */
 export function levaPadrao(hoje = diaEmSaoPaulo(new Date())) {
   const [ano, mes] = hoje.split("-").map(Number);
@@ -132,6 +177,7 @@ export async function lerLeva(mes: string): Promise<LevaDaTela> {
   const erros: string[] = [];
   const hoje = diaEmSaoPaulo(new Date());
 
+  const corte = await ultimaLeituraCompleta();
   const [daVez, vencidos, tarefas] = await Promise.all([
     db.retratoDeRenovacao.findMany({
       where: { leva: mes },
@@ -139,7 +185,7 @@ export async function lerLeva(mes: string): Promise<LevaDaTela> {
       orderBy: { fidelidade: "asc" },
     }),
     db.retratoDeRenovacao.findMany({
-      where: { fidelidade: { lt: hoje } },
+      where: filtroDosVencidos(hoje, corte),
       select: CAMPOS,
       orderBy: { fidelidade: "asc" },
       take: 200,
