@@ -1,4 +1,5 @@
 import { ROTULO_DA_SITUACAO, type LinhaDaConferencia } from "./conferencia";
+import { NOME_DA_UNIDADE } from "./regras";
 
 /**
  * A planilha da conferência de datas — o "relatório das duas bases" que a Duda
@@ -22,6 +23,8 @@ const COLUNAS = [
   "Valor do contrato",
   "Link da tarefa",
   "Observação",
+  // No fim, e não ao lado do plano: quem já usa a planilha não perde a posição das colunas.
+  "Unidade",
 ];
 
 function celula(valor: string) {
@@ -43,6 +46,7 @@ export function conferenciaParaCsv(linhas: LinhaDaConferencia[]): string {
       l.valor == null ? "" : l.valor.toFixed(2).replace(".", ","),
       l.tarefaUrl ?? "",
       (l.motivo ?? "").replace(/\s+/g, " ").trim(),
+      l.unidade == null ? "" : (NOME_DA_UNIDADE[l.unidade] ?? `unidade ${l.unidade}`),
     ]
       .map(celula)
       .join(";"),

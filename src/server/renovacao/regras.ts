@@ -61,6 +61,38 @@ export function deOutraContaDoConexa(
 }
 
 /**
+ * As unidades do Conexa cujos contratos recebem as escritas AUTOMÁTICAS da
+ * renovação: a propagação do reajuste para a tarefa (e, por ela, o avanço de
+ * status e o fechamento no pagamento) e o avanço da fidelidade (fase 3).
+ *
+ * ⚠ **A One (unidade 5) é só leitura** (15/12/2026). O token novo passou a vê-la,
+ * e o pedido do Laércio era ela NO DASH: leva, conferência de datas e comissão.
+ * Os contratos dela foram migrados do Conexa da One em 25/11 com o valor de hoje
+ * e sem reajuste registrado, e as tarefas dela na Base ainda levam o número e o
+ * link do Conexa antigo. No dia em que alguém trocar o nome e o link de uma
+ * tarefa da One para o Conexa da Seahub, ela casaria com o contrato — e a rodada
+ * escreveria valor e status nela, e avançaria a fidelidade, sem ninguém ter
+ * decidido que a One entra no fluxo automático (índice e e-mails são outros).
+ * Pôr a One aqui é essa decisão.
+ */
+export const UNIDADES_DA_AUTOMACAO: readonly number[] = [3, 4];
+
+/**
+ * O contrato desta unidade recebe as escritas automáticas? Unidade nula é linha
+ * gravada antes de 15/12/2026, quando o token só via a 3 e a 4: segue como antes.
+ */
+export function automatizaUnidade(unidade: number | null | undefined): boolean {
+  return unidade == null || UNIDADES_DA_AUTOMACAO.includes(unidade);
+}
+
+/** Nome curto da unidade, para a tela: os nomes do Conexa são a razão social. */
+export const NOME_DA_UNIDADE: Readonly<Record<number, string>> = {
+  3: "Seahub",
+  4: "Seatech",
+  5: "One",
+};
+
+/**
  * Quantos dias antes da fidelidade a tarefa entra em `renovação`.
  *
  * Medido na produção: a leva de dezembro foi movida em 04/11/2026 e o contrato
@@ -153,6 +185,11 @@ export type ContratoDaLeva = {
   reajusteEm: string | null;
   reajustePct: number | null;
   reajusteIndice: string | null;
+  /**
+   * A unidade (empresa) do contrato. A listagem do Conexa NÃO a devolve: só
+   * existe quando a leitura foi feita unidade por unidade (o retrato).
+   */
+  unidade?: number | null;
   /** Do Conexa, para a tela. Não entram em regra nenhuma. */
   plano?: number | null;
   resumo?: string | null;

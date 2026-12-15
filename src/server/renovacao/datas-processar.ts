@@ -19,7 +19,7 @@ import {
   type ContratoParaDatas,
   type PedidoDasDatas,
 } from "./datas";
-import { PROVIDER_RENOVACAO, deOutraContaDoConexa, hostDoLink } from "./regras";
+import { PROVIDER_RENOVACAO, UNIDADES_DA_AUTOMACAO, deOutraContaDoConexa, hostDoLink } from "./regras";
 
 /**
  * Uma entrega da automação 8 do ClickUp: avança as datas da tarefa e a
@@ -127,7 +127,16 @@ export async function processarDatas(pedido: PedidoDasDatas): Promise<DesfechoDa
     } else {
       conexa = aberto.cliente as Conexa;
       try {
-        const { itens } = await conexa.listarContratos({ customerId: clienteId, isActive: 1, limit: 50 });
+        // ⚠ Só os contratos das unidades da automação: a fidelidade da One (5)
+        // não é avançada por aqui — ver `UNIDADES_DA_AUTOMACAO`. Cliente só da
+        // One fica sem contrato, e a tarefa segue como as da ONE sempre
+        // seguiram (as datas dela, sem tocar no Conexa).
+        const { itens } = await conexa.listarContratos({
+          customerId: clienteId,
+          companyId: [...UNIDADES_DA_AUTOMACAO],
+          isActive: 1,
+          limit: 50,
+        });
         const retratos = await db.retratoDeRenovacao.findMany({
           where: { clienteId },
           select: { contratoId: true, valorCentavos: true, reajusteDoRetrato: true, reajusteEm: true },

@@ -3,7 +3,7 @@ import { logger } from "@/lib/logger";
 import { diaEmSaoPaulo } from "@/lib/tempo";
 import { abrirConexa } from "@/server/integrations/conexa/sistema";
 
-import { lerContratosAtivos } from "./conexa";
+import { lerContratosAtivos, lerUnidades } from "./conexa";
 import { conferirDatasDaBase } from "./conferir-datas";
 import { atrasados, daLeva, type ContratoDaLeva } from "./regras";
 
@@ -61,6 +61,8 @@ export type RodadaDeRetrato = {
   erroDaLeitura?: string;
   paginasLidas?: number;
   contratosAtivosLidos?: number;
+  /** Contratos ativos lidos em cada unidade do Conexa. */
+  porUnidade?: Record<string, number>;
   erro?: string;
 };
 
@@ -115,7 +117,15 @@ export async function tirarRetratoDaLeva(
     const conexa = await abrirConexa("retrato da renovação");
     if ("erro" in conexa) return { acao: "sem conexa", motivo: conexa.erro };
 
-    const leitura = await lerContratosAtivos(conexa.cliente);
+    // Unidade por unidade: a listagem não diz de quem é o contrato, e a One (5)
+    // fica só na leitura — ver `UNIDADES_DA_AUTOMACAO`.
+    const unidades = await lerUnidades(conexa.cliente);
+    const leitura = await lerContratosAtivos(conexa.cliente, undefined, unidades);
+    const porUnidade: Record<string, number> = {};
+    for (const c of leitura.contratos) {
+      const chave = String(c.unidade ?? "?");
+      porUnidade[chave] = (porUnidade[chave] ?? 0) + 1;
+    }
     const levas = levasDoRetrato(diaEmSaoPaulo(agora));
 
     // As levas dos próximos meses MAIS os que já venceram: o atraso é o que a
@@ -152,6 +162,7 @@ export async function tirarRetratoDaLeva(
       // por isso que ela não precisa abrir o Conexa.
       const estadoAtual = {
         clienteId: c.clienteId,
+        unidade: c.unidade ?? null,
         valorAtualCentavos: centavos(c.valor),
         fidelidade: c.fidelidade,
         periodicidade: c.periodicidade,
@@ -190,6 +201,7 @@ export async function tirarRetratoDaLeva(
       erroDaLeitura: leitura.erro,
       paginasLidas: leitura.paginas,
       contratosAtivosLidos: leitura.contratos.length,
+      porUnidade,
     };
     await registrarRodada(agora, leitura.completa ? "conferido" : "incompleto", rodada);
 

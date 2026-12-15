@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  automatizaUnidade,
   deOutraContaDoConexa,
   hostDoLink,
+  NOME_DA_UNIDADE,
+  UNIDADES_DA_AUTOMACAO,
   atrasados,
   daLeva,
   deveNotificar,
@@ -245,5 +248,27 @@ describe("deOutraContaDoConexa", () => {
   it("hostDoLink devolve o host em minúsculas, ou nulo", () => {
     expect(hostDoLink("https://SEAHUBCOWORKING.conexa.app/index.php/api/v2")).toBe(SEAHUB);
     expect(hostDoLink("não é endereço")).toBeNull();
+  });
+});
+
+describe("automatizaUnidade: a One é só leitura (15/12/2026)", () => {
+  it("Seahub (3) e Seatech (4) recebem as escritas automáticas; a One (5) não", () => {
+    expect(UNIDADES_DA_AUTOMACAO).toEqual([3, 4]);
+    expect(automatizaUnidade(3)).toBe(true);
+    expect(automatizaUnidade(4)).toBe(true);
+    expect(automatizaUnidade(5)).toBe(false);
+  });
+
+  it("unidade desconhecida também fica de fora: entrar na automação é decisão, não padrão", () => {
+    expect(automatizaUnidade(6)).toBe(false);
+  });
+
+  it("linha sem unidade (gravada quando o token só via a 3 e a 4) segue como antes", () => {
+    expect(automatizaUnidade(null)).toBe(true);
+    expect(automatizaUnidade(undefined)).toBe(true);
+  });
+
+  it("nome curto para a tela", () => {
+    expect(NOME_DA_UNIDADE[5]).toBe("One");
   });
 });

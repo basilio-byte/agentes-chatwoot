@@ -18,7 +18,9 @@ import {
   type LinhaDaRenovacao,
 } from "@/server/renovacao/consulta";
 import {
+  automatizaUnidade,
   diaDeEntrarEmRenovacao,
+  NOME_DA_UNIDADE,
   STATUS_NOTIFICACAO,
   STATUS_PG_PENDENTE,
   STATUS_RENOVACAO,
@@ -89,6 +91,15 @@ function Linha({ linha, hoje }: { linha: LinhaDaRenovacao; hoje: string }) {
         </div>
         <div className="text-xs text-muted">
           {linha.plano ?? "—"}
+          {/* A One (5) entra na leitura e fica fora das escritas automáticas. */}
+          {linha.unidade != null && !automatizaUnidade(linha.unidade) && (
+            <>
+              {" · "}
+              <Badge tone="neutral">
+                {NOME_DA_UNIDADE[linha.unidade] ?? `Unidade ${linha.unidade}`} · só leitura
+              </Badge>
+            </>
+          )}
           {linha.outrasTarefas > 0 && !linha.motivoSemTarefa && (
             <>
               {" · "}
@@ -212,7 +223,13 @@ export default async function RenovacoesPage({
   // ⚠ "sem tarefa" sozinho assusta à toa: a automação do ClickUp só move para
   // `renovação` 30 dias antes, então quem vence no fim do mês ainda nem devia
   // estar no fluxo. O número que pede ação é o de quem JÁ passou do D-30.
-  const semTarefa = leva.linhas.filter((l) => !l.tarefa);
+  // ⚠ A One (5) fica fora desta conta: as tarefas dela na Base ainda levam o
+  // número e o link do Conexa antigo e não casam com o contrato novo — contá-las
+  // aqui seria alarme falso todo mês. Elas aparecem, com a etiqueta, na tabela.
+  const semTarefa = leva.linhas.filter((l) => !l.tarefa && automatizaUnidade(l.unidade));
+  const foraDaAutomacaoSemTarefa = leva.linhas.filter(
+    (l) => !l.tarefa && !automatizaUnidade(l.unidade),
+  ).length;
   const atrasadosNoFluxo = semTarefa.filter(
     (l) => l.fidelidade && diaDeEntrarEmRenovacao(l.fidelidade) <= hoje,
   );
@@ -390,7 +407,10 @@ export default async function RenovacoesPage({
         <Stat
           rotulo="Deviam estar no fluxo"
           valor={atrasadosNoFluxo.length}
-          detalhe={`já passaram do D-30 e não têm tarefa · ${aindaNaoVenceuOD30} ainda não chegaram ao D-30`}
+          detalhe={
+            `já passaram do D-30 e não têm tarefa · ${aindaNaoVenceuOD30} ainda não chegaram ao D-30` +
+            (foraDaAutomacaoSemTarefa ? ` · ${foraDaAutomacaoSemTarefa} da One, fora desta conta` : "")
+          }
         />
         <Stat
           rotulo="Diferença por mês"

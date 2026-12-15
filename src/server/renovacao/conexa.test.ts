@@ -5,6 +5,7 @@ import {
   PAGINAS_MAXIMAS,
   contratoDaLeva,
   lerContratosAtivos,
+  lerUnidades,
 } from "./conexa";
 
 /** Um contrato como o Conexa devolve — valores reais do cliente 5060. */
@@ -165,5 +166,86 @@ describe("lerContratosAtivos: página que falha", () => {
     expect(leitura.completa).toBe(true);
     expect(leitura.erro).toBeUndefined();
     expect(leitura.contratos).toHaveLength(2);
+  });
+});
+
+describe("lerUnidades", () => {
+  it("devolve os ids das unidades, sem repetir e em ordem — com `companyId` ou `id`", async () => {
+    const cliente = {
+      listarUnidades: vi.fn(async () => ({
+        itens: [{ companyId: 5, tradeName: "ONE" }, { id: 3 }, { companyId: 4 }, { companyId: 3 }],
+        temMais: false,
+      })),
+    };
+    expect(await lerUnidades(cliente)).toEqual([3, 4, 5]);
+  });
+
+  it("⚠ sem nenhuma unidade, lança: ler tudo junto traria contrato da One sem unidade", async () => {
+    const cliente = { listarUnidades: vi.fn(async () => ({ itens: [{ tradeName: "sem id" }], temMais: false })) };
+    await expect(lerUnidades(cliente)).rejects.toThrow("nenhuma unidade");
+  });
+});
+
+describe("lerContratosAtivos: unidade por unidade (15/12/2026)", () => {
+  /** Páginas por unidade; a chamada sem `companyId` não pode acontecer. */
+  function clientePorUnidade(porUnidade: Record<number, Record<string, unknown>[][]>, falha?: number) {
+    const chamadas: Array<Record<string, unknown>> = [];
+    return {
+      chamadas,
+      cliente: {
+        listarContratos: vi.fn(async (filtros: Record<string, unknown>) => {
+          chamadas.push(filtros);
+          const unidade = Number(filtros.companyId);
+          if (unidade === falha) throw new Error("timeout");
+          const paginas = porUnidade[unidade] ?? [];
+          const i = Number(filtros.offset ?? 0) / CONTRATOS_POR_PAGINA;
+          return { itens: paginas[i] ?? [], temMais: i < paginas.length - 1 };
+        }),
+      },
+    };
+  }
+
+  it("lê cada unidade com `companyId` e marca o contrato com a sua — a listagem não diz", async () => {
+    const { cliente, chamadas } = clientePorUnidade({
+      3: [[BRUTO], [{ ...BRUTO, contractId: 2 }]],
+      5: [[{ ...BRUTO, contractId: 13199, customerId: 6185 }]],
+    });
+
+    const leitura = await lerContratosAtivos(cliente, null, [3, 4, 5]);
+
+    expect(leitura.completa).toBe(true);
+    expect(leitura.paginas).toBe(4);
+    expect(leitura.contratos.map((c) => [c.id, c.unidade])).toEqual([
+      [10601, 3],
+      [2, 3],
+      [13199, 5],
+    ]);
+    expect(chamadas.map((c) => [c.companyId, c.offset])).toEqual([
+      [3, 0],
+      [3, CONTRATOS_POR_PAGINA],
+      [4, 0],
+      [5, 0],
+    ]);
+  });
+
+  it("⚠ a unidade que não vem deixa a leitura incompleta, e o erro diz qual foi", async () => {
+    const { cliente } = clientePorUnidade({ 3: [[BRUTO]], 5: [[BRUTO]] }, 4);
+
+    const leitura = await lerContratosAtivos(cliente, null, [3, 4, 5]);
+
+    expect(leitura.completa).toBe(false);
+    expect(leitura.erro).toContain("da unidade 4");
+    expect(leitura.contratos.map((c) => c.unidade)).toEqual([3]);
+  });
+
+  it("o teto de páginas vale para a leitura inteira, somando as unidades", async () => {
+    const muitas = Array.from({ length: PAGINAS_MAXIMAS }, (_, i) => [{ ...BRUTO, contractId: i + 1 }]);
+    const { cliente } = clientePorUnidade({ 3: muitas, 4: [[BRUTO]] });
+
+    const leitura = await lerContratosAtivos(cliente, null, [3, 4]);
+
+    expect(leitura.completa).toBe(false);
+    expect(leitura.paginas).toBe(PAGINAS_MAXIMAS);
+    expect(leitura.erro).toContain("teto");
   });
 });

@@ -246,7 +246,8 @@ export class ConexaClient {
    * dos ativos — por isso `offset` existe aqui.
    */
   listarContratos(filtros: {
-    companyId?: number;
+    /** Uma unidade, ou várias (vão separadas por vírgula, como em `/customers`). */
+    companyId?: number | number[];
     customerId?: number;
     isActive?: 0 | 1;
     /** Data do último reajuste, AAAA-MM-DD. O lote mensal é um dia só. */

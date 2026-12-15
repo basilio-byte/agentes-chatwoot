@@ -529,6 +529,29 @@ describe("apuração do mês", () => {
     });
   });
 
+  it("⚠ na One (unidade 5) o teto é R$ 1.000, pela unidade da cobrança que pagou (15/12/2026)", () => {
+    const c = contrato({ valorCentavos: 1_000_000, valorAtualCentavos: 1_200_000 });
+    const cob = cobranca({
+      empresaId: 5,
+      valorPagoCentavos: 1_200_000,
+      vendas: [{ id: 900, contratoId: 100, valorCentavos: 1_200_000 }],
+    });
+    const r = apurarComissao({ mes: "2026-12", contratos: [c], cobrancas: [cob] });
+    expect(r.linhas[0]).toMatchObject({
+      diferencaCentavos: 200_000,
+      comissaoCentavos: 100_000,
+      tetoAplicado: true,
+      empresaId: 5,
+    });
+    // Abaixo do teto da One, conta inteiro — o que na Seahub pararia em R$ 500.
+    const menor = apurarComissao({
+      mes: "2026-12",
+      contratos: [contrato({ valorCentavos: 1_000_000, valorAtualCentavos: 1_070_000 })],
+      cobrancas: [cobranca({ empresaId: 5, valorPagoCentavos: 1_070_000, vendas: [{ id: 900, contratoId: 100, valorCentavos: 1_070_000 }] })],
+    });
+    expect(menor.linhas[0]).toMatchObject({ comissaoCentavos: 70_000, tetoAplicado: false });
+  });
+
   it("valor que caiu não dá comissão negativa", () => {
     const c = contrato({ valorCentavos: 11_000 });
     const r = apurarComissao({ mes: "2026-12", contratos: [c], cobrancas: [cobranca()] });

@@ -2960,8 +2960,52 @@ apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
   - Medido contra a produção em 02/12: novembro continua em R$ 1.043,10 (o 2190 em
     `conferir`, o 5010 em `aguardando`), dezembro em R$ 20,31; nenhuma troca na janela
     de dezembro até aqui.
-- ⚠ **A One não aparece**: a unidade dela é invisível ao token do sistema (só 3 e 4).
-  Quando passar a ser lida, o id entra em `TETO_POR_UNIDADE` com R$ 1.000.
+- **A One (unidade 5) tem teto de R$ 1.000** (`TETO_POR_UNIDADE`), pela unidade da
+  COBRANÇA que pagou. Ela só é lida desde o token de 15/12/2026 — ver "A One no dash",
+  logo abaixo —, e só entram os reajustes lançados no Conexa da Seahub depois da
+  migração de 25/11: os contratos dela foram recriados com o valor de hoje e sem
+  reajuste registrado, e o valor de antes de um reajuste feito no Conexa da One não
+  existe aqui.
+
+#### A One no dash: só leitura (15/12/2026)
+
+Pedido do Laércio (*"a unidade One Oliveira Neto tá sendo incluída? Porque precisa"*).
+A Duda migrou a One para o MESMO Conexa da Seahub, numa unidade própria: **5, "ONE -
+OLIVEIRA NETO EMPREENDIMENTOS LTDA"**, com 39 contratos ativos (quase todos criados em
+25/11, com o valor de hoje e sem reajuste registrado). O token antigo do sistema não a
+via (404 em tudo); o token novo, de 15/12 (outro usuário da API), vê as três.
+
+- ⚠⚠ **A listagem de contratos NÃO diz a unidade** (`GET /contracts` não traz
+  `companyId`). Por isso o retrato lê UNIDADE POR UNIDADE (`lerUnidades` +
+  `lerContratosAtivos(…, unidades)`, `companyId[]`) e grava
+  `RetratoDeRenovacao.unidade` e `ConferenciaDeData.unidade`. O custo é o mesmo:
+  ~30 páginas contra ~29 (medido: 829 + 566 + 39 = os 1.434 sem filtro). Sem a lista
+  de unidades, a rodada FALHA e tenta em 30 min: ler tudo junto traria contrato da One
+  sem unidade, e ele seria tratado como da Seahub. Linha antiga, sem unidade, é das
+  unidades 3 e 4 (o token só via essas).
+- ⚠⚠ **A One é SÓ LEITURA** (`UNIDADES_DA_AUTOMACAO = [3, 4]`, `automatizaUnidade`).
+  Entra na leva, na fidelidade vencida, na conferência de datas e na comissão; fica fora
+  da propagação do reajuste para a tarefa (e, por ela, do avanço de status e do
+  fechamento no pagamento) e do avanço da fidelidade da fase 3 (`listarContratos` com
+  `companyId: [3, 4]`, conferido na API real: o cliente da One volta sem contrato). Hoje
+  nada disso a alcançaria, porque as tarefas da One na Base ainda levam o número e o
+  link do Conexa antigo; a trava existe para o dia em que alguém trocar nome e link de
+  uma tarefa da One. Pôr a 5 na lista é a decisão de pôr a One no fluxo automático
+  (índice, e-mails do ClickUp e fidelidade são da equipe dela).
+- **Na tela, a linha da One leva a etiqueta "One · só leitura"** e fica fora de "Deviam
+  estar no fluxo" (as tarefas dela não casam com o contrato novo, e o alarme dispararia
+  todo mês); o detalhe diz quantas ficaram de fora. O MCP devolve `unidade` em cada
+  contrato e `foraDaAutomacaoSemTarefa`; a planilha da conferência ganhou a coluna
+  "Unidade" no FIM, para não deslocar as outras.
+- **Notas fiscais**: cobrança de unidade sem empresa na Spedy fica FORA da nota, com o
+  motivo (ver "Notas fiscais"). A comissão precisa delas — é das vendas da cobrança
+  paga que ela tira o pagamento —, e as vendas continuam lidas.
+- **Os agentes NÃO veem a One**: as unidades deles vêm de `config.unidades` do Conexa
+  (3 e 4); só `conexa_listar_unidades` a lista.
+- ⚠ **O token novo é de outro usuário da API** (id 6253, escopos READ/WRITE/UPDATE/
+  DELETE). As leituras que os agentes usam foram conferidas com ele; a ESCRITA (reserva,
+  cliente, contrato) só se prova na primeira de verdade. O antigo não deve ser revogado
+  no Conexa antes disso.
 
 ### Acompanhamento de contratos: a exceção que fala por cima do vendedor
 
@@ -3423,6 +3467,12 @@ a tela na aba "Notas fiscais" de Integrações.
   vendas como NÃO lidas: o cliente que deixa de ser "nunca" tem a cobrança apagada e
   relida pela rodada, como antes, e não a nota de um pagamento antigo planejada direto.
   A comissão não muda o que as notas emitem.
+- **Unidade sem empresa na Spedy fica FORA da nota** (15/12/2026, `motivoParaFicarFora`,
+  antes de qualquer outra pergunta): hoje, a One (unidade 5), que o token passou a ver.
+  A emissão e o aviso de "paga sem nota" já a pulavam, mas a cobrança dela cairia em
+  "aguardando código" (os produtos dela não têm categoria na tabela) e encheria a tela.
+  As vendas da paga continuam lidas (`leVendasMesmoFora`), para a comissão. Mapear a
+  unidade em `config.empresas` a traz para a nota.
 - **A observação da cobrança é lida** (`lerNegociacao`): na negociação de atrasados, o
   Conexa escreve "Parcela X de Y da negociação das seguintes cobranças:" e uma linha por
   cobrança (`# ID | Vencimento | Valor`); vai para `cobranca.negociacao` (nula quando não

@@ -156,6 +156,16 @@ describe("conferirDatas", () => {
     expect(linhas[0]).toMatchObject({ situacao: "sem_tarefa", contratoId: 1 });
   });
 
+  it("a linha leva a unidade do contrato (a One aparece, marcada); a tarefa sem contrato vai sem", () => {
+    const linhas = conferirDatas(
+      [contrato(1, 10, { unidade: 3 }), contrato(13199, 6185, { unidade: 5 })],
+      [tarefa("a", 10), tarefa("b", 77)],
+    );
+    expect(linhas.find((l) => l.contratoId === 1)).toMatchObject({ situacao: "bate", unidade: 3 });
+    expect(linhas.find((l) => l.contratoId === 13199)).toMatchObject({ situacao: "sem_tarefa", unidade: 5 });
+    expect(linhas.find((l) => l.tarefaId === "b")).toMatchObject({ situacao: "tarefa_sem_contrato", unidade: null });
+  });
+
   it("contrato inativo não entra", () => {
     expect(conferirDatas([contrato(1, 10, { ativo: false })], [])).toEqual([]);
   });

@@ -62,6 +62,8 @@ export type LinhaDaConferencia = {
   situacao: SituacaoDaConferencia;
   contratoId: number | null;
   clienteId: number | null;
+  /** A unidade do contrato no Conexa (3 Seahub, 4 Seatech, 5 One). Nula sem contrato. */
+  unidade: number | null;
   plano: string | null;
   fidelidade: string | null;
   valor: number | null;
@@ -100,6 +102,7 @@ function doContrato(c: ContratoDaLeva | null) {
   return {
     contratoId: c?.id ?? null,
     clienteId: c?.clienteId ?? null,
+    unidade: c?.unidade ?? null,
     plano: c?.resumo ?? null,
     fidelidade: c?.fidelidade ?? null,
     valor: c?.valor ?? null,

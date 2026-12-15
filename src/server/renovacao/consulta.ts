@@ -41,6 +41,8 @@ export type LinhaDaRenovacao = {
   clienteId: number;
   /** O nome vem da tarefa do ClickUp: `GET /contracts` não devolve o do cliente. */
   nome: string | null;
+  /** A unidade do contrato no Conexa (3 Seahub, 4 Seatech, 5 One). Nula em linha antiga. */
+  unidade: number | null;
   plano: string | null;
   periodicidade: string | null;
   fidelidade: string | null;
@@ -78,6 +80,7 @@ export type LevaDaTela = {
 type LinhaGravada = {
   contratoId: number;
   clienteId: number;
+  unidade: number | null;
   valorCentavos: number;
   reajusteDoRetrato: string | null;
   valorAtualCentavos: number;
@@ -93,6 +96,7 @@ type LinhaGravada = {
 const CAMPOS = {
   contratoId: true,
   clienteId: true,
+  unidade: true,
   valorCentavos: true,
   reajusteDoRetrato: true,
   valorAtualCentavos: true,
@@ -184,6 +188,7 @@ function comoContrato(l: LinhaGravada): ContratoParaCruzar {
     reajustePct: l.reajustePct,
     reajusteIndice: l.reajusteIndice,
     resumo: l.plano,
+    unidade: l.unidade,
   };
   const anterior = valorAnterior(contrato, {
     valor: l.valorCentavos / 100,
@@ -212,6 +217,7 @@ function montarLinha(
     contratoId: l.contratoId,
     clienteId: l.clienteId,
     nome: tarefa?.nome ?? null,
+    unidade: l.unidade,
     plano: l.plano,
     periodicidade: l.periodicidade,
     fidelidade: l.fidelidade,

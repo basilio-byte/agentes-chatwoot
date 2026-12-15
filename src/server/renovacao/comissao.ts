@@ -47,12 +47,13 @@ import { diferencaMensal, MESES_POR_PERIODICIDADE } from "./regras";
 export const TETO_PADRAO_CENTAVOS = 50_000;
 
 /**
- * Teto por unidade do Conexa, em centavos. ⚠ A One deve ter R$ 1.000, mas a
- * unidade dela ("One Oliveira") é INVISÍVEL ao token do sistema (só 3 e 4,
- * medido em 01/12/2026): nenhuma cobrança dela chega aqui. Quando o token
- * passar a enxergá-la, o id entra nesta tabela.
+ * Teto por unidade do Conexa, em centavos: R$ 1.000 na One, regra do Laércio.
+ * A unidade dela é a 5 ("ONE - OLIVEIRA NETO EMPREENDIMENTOS LTDA"), que o
+ * token só passou a ver em 15/12/2026. O teto vale pela unidade da COBRANÇA que
+ * pagou (a das notas fiscais, que leem a cobrança da One e a deixam fora da
+ * nota, sem empresa na Spedy).
  */
-export const TETO_POR_UNIDADE: Readonly<Record<number, number>> = {};
+export const TETO_POR_UNIDADE: Readonly<Record<number, number>> = { 5: 100_000 };
 
 /** Quem recebe, e quanto de cada real. A última pessoa fica com o centavo que sobrar. */
 export const DIVISAO: readonly { nome: string; parte: number }[] = [

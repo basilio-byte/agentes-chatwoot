@@ -197,6 +197,26 @@ describe("propagarReajustes: o caminho que funciona", () => {
 });
 
 describe("propagarReajustes: quando não escreve", () => {
+  it("⚠⚠ contrato da One (unidade 5) não é candidato: a tarefa não recebe nada, nem com o número e o link certos", async () => {
+    // A tarefa casaria (mesmo cliente, link do Conexa da Seahub): o que barra é a unidade.
+    retratos = [retrato({ unidade: 5 })];
+    const rodada = await propagarReajustes({ forcar: true }, AGORA);
+    expect(rodada.acao).toBe("nada a propagar");
+    expect(clickupAberto).toBe(0);
+    expect(escritas).toEqual([]);
+    expect(comentarios).toEqual([]);
+  });
+
+  it("Seahub (3), Seatech (4) e linha antiga sem unidade continuam candidatos", async () => {
+    for (const unidade of [3, 4, null]) {
+      retratos = [retrato({ unidade })];
+      eventos = [];
+      escritas = [];
+      const rodada = await propagarReajustes({ forcar: true }, AGORA);
+      expect(rodada.propagados, `unidade ${unidade}`).toBe(1);
+    }
+  });
+
   it("sem candidato, NÃO abre o ClickUp", async () => {
     // Retrato tirado depois do lote E sem percentual: não há como calcular o valor
     // de antes. (Com percentual, desde 24/11/2026 ele é candidato — ver o caso da

@@ -409,7 +409,7 @@ export function montarNotas(
 
 type ConfigDaDecisao = Pick<
   NotasFiscaisConfig,
-  "codigos" | "codigoReservaDeSala" | "codigoSemVenda" | "clientes" | "inicio" | "produtos"
+  "codigos" | "codigoReservaDeSala" | "codigoSemVenda" | "clientes" | "inicio" | "produtos" | "empresas"
 >;
 
 /**
@@ -419,9 +419,18 @@ type ConfigDaDecisao = Pick<
  */
 export function motivoParaFicarFora(
   cobranca: CobrancaLida,
-  config: Pick<ConfigDaDecisao, "clientes" | "inicio">,
+  config: Pick<ConfigDaDecisao, "clientes" | "inicio" | "empresas">,
   evento: Evento,
 ): string | null {
+  // ⚠ Unidade sem empresa na Spedy não tem nota pelo sistema — hoje, a One (5),
+  // que o token passou a ver em 15/12/2026. Sem esta linha a cobrança dela cairia
+  // em "aguardando código" (os produtos dela não têm categoria na tabela) e
+  // encheria a tela do financeiro; a emissão e o aviso já a pulavam. Fora da
+  // nota, as vendas da paga continuam lidas (`leVendasMesmoFora`): é delas que a
+  // comissão de renovação tira o pagamento.
+  if (!config.empresas[String(cobranca.empresaId)]) {
+    return `a unidade ${cobranca.empresaId} do Conexa não tem empresa na Spedy: o sistema não emite nota dela`;
+  }
   const regra = regraDoCliente(config, cobranca.clienteId);
   if (regra === "nunca") return "cliente marcado sem nota automática na tela";
   if (evento === "gerada" && regra !== "antes") {

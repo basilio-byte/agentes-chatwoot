@@ -583,6 +583,36 @@ describe("a observação da negociação de atrasados (15/12/2026)", () => {
   });
 });
 
+describe("unidade sem empresa na Spedy: a One (5), vista desde 15/12/2026", () => {
+  const daOne = () => cobranca({ companyId: 5 });
+
+  it("fica fora da nota, com o motivo dito, antes de qualquer outra pergunta", () => {
+    const motivo = motivoParaFicarFora(daOne(), config(), "quitada");
+    expect(motivo).toContain("unidade 5");
+    expect(motivo).toContain("não tem empresa na Spedy");
+    // Mesmo com cliente marcado "antes": a unidade vem primeiro.
+    expect(
+      motivoParaFicarFora(daOne(), config({ clientes: [{ clienteId: 77, regra: "antes", observacao: "" }] }), "quitada"),
+    ).toContain("unidade 5");
+  });
+
+  it("decidir dá FORA_DA_REGRA — não cai em \"aguardando código\" nem em \"conferir\"", () => {
+    expect(decidir(daOne(), [], config(), "quitada").situacao).toBe("FORA_DA_REGRA");
+  });
+
+  it("as vendas da paga continuam lidas: é delas que a comissão tira o pagamento", () => {
+    expect(leVendasMesmoFora(daOne(), "quitada")).toBe(true);
+  });
+
+  it("Seahub (3) e Seatech (4) seguem como antes; mapear a 5 na tela a traz para a nota", () => {
+    expect(motivoParaFicarFora(cobranca({ companyId: 3 }), config(), "quitada")).toBeNull();
+    expect(motivoParaFicarFora(cobranca({ companyId: 4 }), config(), "quitada")).toBeNull();
+    expect(
+      motivoParaFicarFora(daOne(), config({ empresas: { "3": "SEAHUB", "4": "SEATECH", "5": "SEAHUB" } }), "quitada"),
+    ).toBeNull();
+  });
+});
+
 describe("vendas lidas mesmo fora da nota, para a comissão de renovação (15/12/2026)", () => {
   it("só a cobrança paga, com valor e com venda", () => {
     expect(leVendasMesmoFora(cobranca(), "quitada")).toBe(true);

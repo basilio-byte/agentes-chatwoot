@@ -28,7 +28,7 @@ import {
 import { lerDetalheDaExecucao } from "@/server/execucoes/detalhe";
 import { lerLacunas } from "@/server/lacunas/consulta";
 import { lerLeva, levaPadrao } from "@/server/renovacao/consulta";
-import { diaDeEntrarEmRenovacao } from "@/server/renovacao/regras";
+import { automatizaUnidade, diaDeEntrarEmRenovacao } from "@/server/renovacao/regras";
 import { ultimasRodadas } from "@/server/renovacao/retrato";
 import { CHAVE_DA_RODADA, ultimasPropagacoes } from "@/server/renovacao/propagar";
 import { configDaRenovacao } from "@/server/renovacao/config";
@@ -1158,7 +1158,7 @@ const verLevaDeRenovacao = ferramenta({
   name: "ver_leva_de_renovacao",
   title: "Ver a leva de renovação do mês",
   description:
-    "Os contratos cuja FIDELIDADE no Conexa vence no mês pedido — a leva que a equipe renova —, com valor anterior, valor de agora, diferença por mês, último reajuste (índice e percentual) e o status da tarefa no ClickUp. Traz também os que já venceram e continuam ativos, e as tarefas que estão num status de renovação sem contrato correspondente. Os contratos vêm da leitura diária gravada no banco, não do Conexa ao vivo: `lidoEm` diz de quando é o retrato. É a mesma leitura da tela /renovacoes. `rodadas` é o desfecho da leitura do Conexa e `propagacoes`, o da escrita no ClickUp depois do lote de reajuste (com o que foi olhado e não escrito, e por quê). `automacao` diz o que da renovação automática está ligado (mover para notificação, fechar no pagamento, avançar datas, WhatsApp ao cliente ONE, aviso no Google Chat do financeiro) e `notificacoes`, `avancosDeStatus`, `pagamentos`, `datas`, `whatsappAoClienteOne` e `avisosNoChat` trazem o desfecho de cada parte. A conferência das datas da base inteira está em ver_conferencia_de_datas.",
+    "Os contratos cuja FIDELIDADE no Conexa vence no mês pedido — a leva que a equipe renova —, com valor anterior, valor de agora, diferença por mês, último reajuste (índice e percentual) e o status da tarefa no ClickUp. Traz também os que já venceram e continuam ativos, e as tarefas que estão num status de renovação sem contrato correspondente. Os contratos vêm da leitura diária gravada no banco, não do Conexa ao vivo: `lidoEm` diz de quando é o retrato. É a mesma leitura da tela /renovacoes. `rodadas` é o desfecho da leitura do Conexa e `propagacoes`, o da escrita no ClickUp depois do lote de reajuste (com o que foi olhado e não escrito, e por quê). `automacao` diz o que da renovação automática está ligado (mover para notificação, fechar no pagamento, avançar datas, WhatsApp ao cliente ONE, aviso no Google Chat do financeiro) e `notificacoes`, `avancosDeStatus`, `pagamentos`, `datas`, `whatsappAoClienteOne` e `avisosNoChat` trazem o desfecho de cada parte. Cada contrato traz a `unidade` do Conexa (3 Seahub, 4 Seatech, 5 One); a One é só leitura — fica fora das escritas automáticas e de `deviamEstarNoFluxo` (contada em `foraDaAutomacaoSemTarefa`). A conferência das datas da base inteira está em ver_conferencia_de_datas.",
   papel: UserRole.VIEWER,
   anotacoes: CONSULTA,
   entrada: z.strictObject({
@@ -1211,6 +1211,7 @@ const verLevaDeRenovacao = ferramenta({
       contrato: l.contratoId,
       cliente: l.clienteId,
       nome: l.nome,
+      unidade: l.unidade,
       plano: l.plano,
       fidelidade: l.fidelidade,
       valorAnterior: dinheiro(l.anterior?.valor ?? null),
@@ -1240,12 +1241,24 @@ const verLevaDeRenovacao = ferramenta({
         jaReajustados: leva.linhas.filter((l) => l.reajusteEm).length,
         // Quem já passou do D-30 e não tem tarefa: é o que pede ação. Quem
         // ainda não chegou ao D-30 não devia mesmo estar no fluxo.
+        // A One (5) fica fora das duas contas: as tarefas dela ainda levam o
+        // número do Conexa antigo, e contá-las seria alarme falso todo mês.
         deviamEstarNoFluxo: leva.linhas.filter(
-          (l) => !l.tarefa && l.fidelidade && diaDeEntrarEmRenovacao(l.fidelidade) <= hojeEmSP,
+          (l) =>
+            !l.tarefa &&
+            automatizaUnidade(l.unidade) &&
+            l.fidelidade &&
+            diaDeEntrarEmRenovacao(l.fidelidade) <= hojeEmSP,
         ).length,
         aindaNaoChegaramAoD30: leva.linhas.filter(
-          (l) => !l.tarefa && l.fidelidade && diaDeEntrarEmRenovacao(l.fidelidade) > hojeEmSP,
+          (l) =>
+            !l.tarefa &&
+            automatizaUnidade(l.unidade) &&
+            l.fidelidade &&
+            diaDeEntrarEmRenovacao(l.fidelidade) > hojeEmSP,
         ).length,
+        foraDaAutomacaoSemTarefa: leva.linhas.filter((l) => !l.tarefa && !automatizaUnidade(l.unidade))
+          .length,
         fidelidadeVencida: leva.atrasados.length,
         tarefasSemContratoNaLeva: leva.orfas.length,
       },
@@ -1380,7 +1393,7 @@ const verComissaoDeRenovacao = ferramenta({
   name: "ver_comissao_de_renovacao",
   title: "Ver a comissão de renovação do mês",
   description:
-    "A comissão do financeiro pelas renovações com reajuste PAGAS no mês pedido (padrão: o mês corrente), a mesma apuração da aba \"Comissão\" de /renovacoes. Regras do Laércio (02 e 10/12/2026): base = valor renovado menos o da FATURA ANTERIOR ao reajuste (`origemDoValorAnterior: \"fatura\"`, com `cobrancaAnterior`; sem ela guardada, o da véspera do lote: \"retrato\" ou \"deduzido\" do percentual), POR MÊS (anual ÷ 12, semestral ÷ 6); teto de R$ 500 por contrato; só conta o que foi pago, no mês do pagamento; levas de M−3 a M+1 (a renovação paga antes do mês da leva conta no mês do pagamento); divisão 50% Pedro e 50% Laércio. \"Pago\" é a primeira cobrança depois do lote com a venda deste contrato no valor reajustado, ou a cobrança SEM venda ligada no valor exato do contrato renovado, quando só um contrato do cliente bate (`pagoSemVenda: true`); a fatura ANTIGA paga depois do lote não é renovação, nem a NEGOCIAÇÃO de atrasados cujas cobranças venceram todas antes do reajuste (o contrato fica em `aguardando`, com a negociação no motivo). A TROCA de contrato na renovação conta: o contrato da leva acabou e o cliente pagou um novo na janela da renovação dele (`origemDoValorAnterior: \"troca\"`, com `contratoAnterior`); a diferença é entre o novo e o de antes do lote do que acabou. `linhas` são os contratos que contam; `conferir`, o que a regra não decide sozinha (cobrança sem venda ligada, sem valor de antes, troca ambígua ou que o sistema não prova ter sido na renovação); `aguardando`, reajustados ainda sem o pagamento do ciclo novo (o motivo diz quando o contrato já não está ativo). Valores em reais. Tudo vem do banco (retrato dos contratos e cobranças registradas pelas notas fiscais), não do Conexa ao vivo. Novembro/2026 foi fechado à mão e a unidade da One não é lida.",
+    "A comissão do financeiro pelas renovações com reajuste PAGAS no mês pedido (padrão: o mês corrente), a mesma apuração da aba \"Comissão\" de /renovacoes. Regras do Laércio (02 e 10/12/2026): base = valor renovado menos o da FATURA ANTERIOR ao reajuste (`origemDoValorAnterior: \"fatura\"`, com `cobrancaAnterior`; sem ela guardada, o da véspera do lote: \"retrato\" ou \"deduzido\" do percentual), POR MÊS (anual ÷ 12, semestral ÷ 6); teto de R$ 500 por contrato (R$ 1.000 na unidade 5, a One); só conta o que foi pago, no mês do pagamento; levas de M−3 a M+1 (a renovação paga antes do mês da leva conta no mês do pagamento); divisão 50% Pedro e 50% Laércio. \"Pago\" é a primeira cobrança depois do lote com a venda deste contrato no valor reajustado, ou a cobrança SEM venda ligada no valor exato do contrato renovado, quando só um contrato do cliente bate (`pagoSemVenda: true`); a fatura ANTIGA paga depois do lote não é renovação, nem a NEGOCIAÇÃO de atrasados cujas cobranças venceram todas antes do reajuste (o contrato fica em `aguardando`, com a negociação no motivo). A TROCA de contrato na renovação conta: o contrato da leva acabou e o cliente pagou um novo na janela da renovação dele (`origemDoValorAnterior: \"troca\"`, com `contratoAnterior`); a diferença é entre o novo e o de antes do lote do que acabou. `linhas` são os contratos que contam; `conferir`, o que a regra não decide sozinha (cobrança sem venda ligada, sem valor de antes, troca ambígua ou que o sistema não prova ter sido na renovação); `aguardando`, reajustados ainda sem o pagamento do ciclo novo (o motivo diz quando o contrato já não está ativo). Valores em reais. Tudo vem do banco (retrato dos contratos e cobranças registradas pelas notas fiscais), não do Conexa ao vivo. Novembro/2026 foi fechado à mão. A One (unidade 5) só é lida desde o token de 15/12/2026, e só entram os reajustes lançados no Conexa da Seahub depois da migração de 25/11/2026.",
   papel: UserRole.ADMIN,
   anotacoes: CONSULTA,
   entrada: z.strictObject({

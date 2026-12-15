@@ -1712,6 +1712,12 @@ model RetratoDeRenovacao {
   /// Id do contrato no Conexa.
   contratoId    Int
   clienteId     Int
+  /// A unidade (empresa) do contrato no Conexa: 3 SEAHUB COWORKING, 4 SEATECH,
+  /// 5 ONE. A listagem de contratos não diz a unidade, então o retrato lê
+  /// unidade por unidade. Nulo = lido antes de 15/12/2026, quando o token só via
+  /// a 3 e a 4. Só as unidades de `UNIDADES_DA_AUTOMACAO` recebem as escritas
+  /// automáticas; as outras ficam só na leitura (tela, conferência, comissão).
+  unidade       Int?
   /// O valor da VÉSPERA do lote: o "Valor Anterior" da planilha. Congela
   /// quando o reajuste muda — ver `decidirRetrato`.
   valorCentavos Int
@@ -1755,6 +1761,8 @@ model ConferenciaDeData {
   /// Nulos na linha de tarefa sem contrato.
   contratoId     Int?
   clienteId      Int?
+  /// A unidade do contrato no Conexa (ver `RetratoDeRenovacao.unidade`).
+  unidade        Int?
   plano          String?
   /// `fidelityDate` do contrato, AAAA-MM-DD.
   fidelidade     String?

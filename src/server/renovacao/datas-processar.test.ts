@@ -25,6 +25,7 @@ let recusarPatch = false;
 let patchNaoPersiste = false;
 let recusarCampos = false;
 let aberturas = { clickup: 0, conexa: 0 };
+let filtrosDosContratos: Array<Record<string, unknown>> = [];
 
 vi.mock("@/lib/db", () => ({
   db: {
@@ -82,7 +83,16 @@ vi.mock("@/server/integrations/conexa/sistema", () => ({
     aberturas.conexa += 1;
     return {
       cliente: {
-        listarContratos: async () => ({ itens: contratosDoConexa, temMais: false }),
+        // Imita o filtro de unidade da API: `__unidade` é só do teste (o Conexa
+        // não devolve a unidade na listagem), e a padrão é a 3.
+        listarContratos: async (filtros: Record<string, unknown>) => {
+          filtrosDosContratos.push(filtros);
+          const unidades = filtros.companyId as number[] | undefined;
+          const itens = contratosDoConexa.filter(
+            (c) => !unidades || unidades.includes(Number(c.__unidade ?? 3)),
+          );
+          return { itens, temMais: false };
+        },
         obterContrato: async (id: number) => contratosDoConexa.find((c) => c.contractId === id) ?? {},
         atualizarFidelidadeDoContrato: async (id: number, data: string) => {
           if (recusarPatch) throw new Error("Conexa respondeu 500");
@@ -140,6 +150,7 @@ beforeEach(() => {
   patchNaoPersiste = false;
   recusarCampos = false;
   aberturas = { clickup: 0, conexa: 0 };
+  filtrosDosContratos = [];
   tarefaViva = tarefa();
   contratosDoConexa = [contratoCru(10574)];
   // O "hoje" do plano entra na conta do contrato (o ciclo de agora): data fixa,
@@ -171,6 +182,26 @@ describe("processarDatas: o caminho que funciona", () => {
       contratoCru(555, { amount: 5800, fidelityDate: "2026-11-27" }),
       contratoCru(10574),
     ];
+    await processarDatas(pedido);
+    expect(patches).toEqual([{ id: 10574, data: "2027-11-27" }]);
+  });
+});
+
+describe("processarDatas: a One (unidade 5) é só leitura (15/12/2026)", () => {
+  it("só pede ao Conexa os contratos das unidades da automação", async () => {
+    await processarDatas(pedido);
+    expect(filtrosDosContratos[0]).toMatchObject({ customerId: 5051, companyId: [3, 4], isActive: 1 });
+  });
+
+  it("⚠⚠ contrato da One não tem a fidelidade avançada, mesmo com a tarefa no número e no link certos", async () => {
+    contratosDoConexa = [contratoCru(13199, { __unidade: 5 })];
+    await processarDatas(pedido);
+    // O Conexa não é tocado; a tarefa segue como as da ONE sempre seguiram.
+    expect(patches).toEqual([]);
+  });
+
+  it("cliente com contrato na Seahub e na One: só o da Seahub é avançado", async () => {
+    contratosDoConexa = [contratoCru(13199, { __unidade: 5 }), contratoCru(10574)];
     await processarDatas(pedido);
     expect(patches).toEqual([{ id: 10574, data: "2027-11-27" }]);
   });

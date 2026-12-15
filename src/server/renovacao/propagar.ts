@@ -27,7 +27,7 @@ import {
   type DesfechoDaPropagacao,
   type RetratoParaPropagar,
 } from "./propagacao";
-import { PROVIDER_RENOVACAO } from "./regras";
+import { PROVIDER_RENOVACAO, automatizaUnidade } from "./regras";
 import { gravarResumoDoDia } from "./rodadas";
 
 /**
@@ -109,11 +109,15 @@ export async function candidatosDaPropagacao(hoje: string) {
       reajustePct: true,
       reajusteIndice: true,
       periodicidade: true,
+      unidade: true,
     },
     orderBy: { reajusteEm: "desc" },
   });
 
-  const naJanela = (linhas as RetratoParaPropagar[]).filter((l) => dentroDaJanela(l, hoje));
+  // ⚠ Só as unidades da automação: o contrato da One (5) fica na tela e na
+  // comissão, mas a rodada não escreve na tarefa dele — ver `UNIDADES_DA_AUTOMACAO`.
+  const daAutomacao = linhas.filter((l) => automatizaUnidade(l.unidade));
+  const naJanela = (daAutomacao as RetratoParaPropagar[]).filter((l) => dentroDaJanela(l, hoje));
   const comLote = [
     ...naJanela.filter((l) => loteChegou(l)),
     // ⚠ O lote que caiu antes do retrato (a leva de novembro/2026): o valor de

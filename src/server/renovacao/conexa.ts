@@ -102,7 +102,36 @@ export type LeituraDosContratos = {
 };
 
 /**
+ * As unidades (empresas) que o token enxerga, por `GET /companies`.
+ *
+ * ⚠ **Lança se não vier nenhuma.** Sem a lista, a leitura por unidade não
+ * acontece, e ler tudo de uma vez traria contratos sem unidade — os da One
+ * cairiam como se fossem da Seahub, e as escritas automáticas os alcançariam.
+ * A rodada falha e tenta de novo em meia hora.
+ */
+export async function lerUnidades(
+  cliente: Pick<ConexaClient, "listarUnidades">,
+): Promise<number[]> {
+  const { itens } = await cliente.listarUnidades({ limit: 50 });
+  const ids = [
+    ...new Set(
+      itens
+        .map((u) => numero((u as Bruto).companyId ?? (u as Bruto).id))
+        .filter((id): id is number => id !== null && Number.isInteger(id) && id > 0),
+    ),
+  ].sort((a, b) => a - b);
+  if (!ids.length) throw new Error("o Conexa não devolveu nenhuma unidade em /companies");
+  return ids;
+}
+
+/**
  * Lê todos os contratos ATIVOS, percorrendo as páginas.
+ *
+ * ⚠ **Com `unidades`, lê unidade por unidade** (`companyId[]`) e marca cada
+ * contrato com a sua. A listagem não devolve a unidade, e desde 15/12/2026 o
+ * token vê também a One (5): é assim que o retrato sabe o que é de quem. O custo
+ * é o mesmo (~30 páginas, contra ~29 sem o filtro), e o teto de páginas vale
+ * para a leitura inteira.
  *
  * ⚠ **Uma página que falha NÃO derruba a leitura inteira.** A primeira versão
  * deixava o erro subir, e bastou uma página passar dos 20 s de prazo (com 100
@@ -119,54 +148,61 @@ export async function lerContratosAtivos(
   cliente: Pick<ConexaClient, "listarContratos">,
   pausar: ((ms: number) => Promise<void>) | null = (ms) =>
     new Promise((pronto) => setTimeout(pronto, ms)),
+  unidades?: readonly number[],
 ): Promise<LeituraDosContratos> {
   const contratos: ContratoDaLeva[] = [];
   let paginas = 0;
+  const alvos: Array<number | undefined> = unidades?.length ? [...unidades] : [undefined];
 
-  for (let pagina = 0; pagina < PAGINAS_MAXIMAS; pagina++) {
-    const offset = pagina * CONTRATOS_POR_PAGINA;
-    let resposta;
+  for (const [i, unidade] of alvos.entries()) {
+    if (i > 0 && pausar) await pausar(PAUSA_ENTRE_PAGINAS_MS);
+    const daUnidade = unidade === undefined ? "" : ` da unidade ${unidade}`;
 
-    try {
-      resposta = await cliente.listarContratos({
-        isActive: 1,
-        limit: CONTRATOS_POR_PAGINA,
-        offset,
-      });
-    } catch (erro) {
-      // Uma segunda tentativa cobre o soluço; a terceira seria insistir num
-      // ERP que está lento, e a rodada volta amanhã.
-      if (pausar) await pausar(PAUSA_ENTRE_PAGINAS_MS * 10);
-      try {
-        resposta = await cliente.listarContratos({
-          isActive: 1,
-          limit: CONTRATOS_POR_PAGINA,
-          offset,
-        });
-      } catch (deNovo) {
+    for (let pagina = 0; ; pagina++) {
+      if (paginas >= PAGINAS_MAXIMAS) {
         return {
           contratos,
           completa: false,
           paginas,
-          erro: `a página ${pagina + 1} não veio: ${(deNovo as Error).message}`,
+          erro: `o teto de ${PAGINAS_MAXIMAS} páginas foi atingido`,
         };
       }
-    }
+      const filtros = {
+        ...(unidade === undefined ? {} : { companyId: unidade }),
+        isActive: 1 as const,
+        limit: CONTRATOS_POR_PAGINA,
+        offset: pagina * CONTRATOS_POR_PAGINA,
+      };
+      let resposta;
 
-    paginas++;
-    for (const bruto of resposta.itens) {
-      const contrato = contratoDaLeva(bruto);
-      if (contrato) contratos.push(contrato);
-    }
+      try {
+        resposta = await cliente.listarContratos(filtros);
+      } catch {
+        // Uma segunda tentativa cobre o soluço; a terceira seria insistir num
+        // ERP que está lento, e a rodada volta amanhã.
+        if (pausar) await pausar(PAUSA_ENTRE_PAGINAS_MS * 10);
+        try {
+          resposta = await cliente.listarContratos(filtros);
+        } catch (deNovo) {
+          return {
+            contratos,
+            completa: false,
+            paginas,
+            erro: `a página ${pagina + 1}${daUnidade} não veio: ${(deNovo as Error).message}`,
+          };
+        }
+      }
 
-    if (!resposta.temMais) return { contratos, completa: true, paginas };
-    if (pausar) await pausar(PAUSA_ENTRE_PAGINAS_MS);
+      paginas++;
+      for (const bruto of resposta.itens) {
+        const contrato = contratoDaLeva(bruto);
+        if (contrato) contratos.push(unidade === undefined ? contrato : { ...contrato, unidade });
+      }
+
+      if (!resposta.temMais) break;
+      if (pausar) await pausar(PAUSA_ENTRE_PAGINAS_MS);
+    }
   }
 
-  return {
-    contratos,
-    completa: false,
-    paginas,
-    erro: `o teto de ${PAGINAS_MAXIMAS} páginas foi atingido`,
-  };
+  return { contratos, completa: true, paginas };
 }
