@@ -18,8 +18,11 @@ import {
   decisaoDeFora,
   desdeQuando,
   lerCobranca,
+  lerNegociacao,
   lerVenda,
+  leVendasMesmoFora,
   motivoParaFicarFora,
+  oQueFaltaLer,
   TETO_POR_RODADA,
   type CobrancaLida,
   type Decisao,
@@ -59,6 +62,8 @@ export type RodadaFiscal = {
   pendentes?: number;
   /** A listagem do Conexa parou no teto: pode haver cobrança que não foi vista. */
   incompleta?: boolean;
+  /** Linhas antigas completadas (`completarLeituras`). */
+  completadas?: number;
   erro?: string;
 };
 
@@ -84,7 +89,7 @@ export async function conferirNotasFiscais(
   const rodada = rodar(agora, config)
     .then(async (r) => {
       await registrarRodada(agora, r);
-      if (r.registradas || r.falhas || r.erro) logger.info(r, "notas fiscais conferidas (sombra)");
+      if (r.registradas || r.falhas || r.completadas || r.erro) logger.info(r, "notas fiscais conferidas (sombra)");
       return r;
     })
     .catch(async (erro: unknown) => {
@@ -106,6 +111,8 @@ export async function conferirNotasFiscais(
 export function reiniciarRelogioDasNotas() {
   ultimaConferencia = 0;
   rodando = false;
+  completarAcabou = false;
+  naoCompletaveis.clear();
 }
 
 type Candidata = { cobranca: CobrancaLida; evento: Evento };
@@ -179,6 +186,8 @@ async function rodar(agora: Date, config: NotasFiscaisConfig): Promise<RodadaFis
     }
   }
 
+  const completadas = await completarLeituras(cliente, produtos);
+
   return {
     acao: "conferido",
     vistas: candidatas.length,
@@ -187,7 +196,76 @@ async function rodar(agora: Date, config: NotasFiscaisConfig): Promise<RodadaFis
     falhas,
     pendentes: novas.length - lote.length,
     incompleta: !pagas.completo || !geradasCompletas,
+    ...(completadas ? { completadas } : {}),
   };
+}
+
+/** Linhas antigas completadas por rodada. */
+export const COMPLETAR_POR_RODADA = 10;
+
+/** Nada mais a completar neste processo: a varredura não roda de novo até o próximo boot. */
+let completarAcabou = false;
+/** Cobranças cuja leitura falhou neste processo: não tomam a vez das outras a cada rodada. */
+const naoCompletaveis = new Set<number>();
+
+/**
+ * Completa as linhas gravadas antes de 15/12/2026 com o que a comissão de
+ * renovação passou a usar (`oQueFaltaLer`): as vendas da cobrança paga que
+ * ficou fora da nota, e a observação da cobrança sem venda (a negociação).
+ *
+ * São poucas (~80 em 15/12/2026) e acabam: toda linha nova já nasce completa.
+ * Por isso a varredura do banco roda até não achar nada e para — o custo, depois
+ * disso, é zero até o próximo boot, que confere uma vez. Até `COMPLETAR_POR_RODADA`
+ * por rodada, para não somar no limite de 60 idas por minuto que os agentes
+ * também usam.
+ *
+ * ⚠ Só acrescenta: `itens` e as chaves `negociacao`/`itensLidosFora` do JSON da
+ * cobrança. Situação, motivo e notas planejadas não mudam — nada aqui faz uma nota
+ * sair. Falha numa cobrança não para as outras: ela fica de fora até o próximo boot.
+ */
+async function completarLeituras(cliente: ConexaClient, produtos: ProdutosLidos): Promise<number> {
+  if (completarAcabou) return 0;
+  const linhas = await db.cobrancaFiscal.findMany({
+    where: { evento: "quitada", valorCentavos: { gt: 0 } },
+    select: { id: true, cobrancaId: true, cobranca: true, itens: true },
+    orderBy: { quitadaEm: "desc" },
+  });
+  const pendentes = linhas
+    .map((l) => ({ ...l, lida: l.cobranca as unknown as CobrancaLida }))
+    .filter((l) => !naoCompletaveis.has(l.cobrancaId) && oQueFaltaLer(l.lida, l.itens) !== null);
+  if (!pendentes.length) {
+    completarAcabou = true;
+    return 0;
+  }
+
+  let feitas = 0;
+  for (const linha of pendentes.slice(0, COMPLETAR_POR_RODADA)) {
+    const falta = oQueFaltaLer(linha.lida, linha.itens)!;
+    try {
+      let cobranca: CobrancaLida = linha.lida;
+      let itens: ItemClassificado[] | null = null;
+      if (falta.negociacao) {
+        const bruta = await cliente.obterCobranca(linha.cobrancaId);
+        cobranca = { ...cobranca, negociacao: lerNegociacao(bruta.notes) };
+      }
+      if (falta.vendas) {
+        itens = await lerItens(cliente, cobranca, produtos);
+        cobranca = { ...cobranca, itensLidosFora: true };
+      }
+      await db.cobrancaFiscal.update({
+        where: { id: linha.id },
+        data: { cobranca: json(cobranca), ...(itens ? { itens: json(itens) } : {}) },
+      });
+      feitas++;
+    } catch (erro) {
+      naoCompletaveis.add(linha.cobrancaId);
+      logger.warn(
+        { cobranca: linha.cobrancaId, erro: mensagemDe(erro) },
+        "notas fiscais: não consegui completar a leitura de uma cobrança antiga",
+      );
+    }
+  }
+  return feitas;
 }
 
 const quando = (c: Candidata) => c.cobranca.quitadaEm ?? c.cobranca.criadaEm ?? "";
@@ -207,9 +285,14 @@ async function registrarCobranca(
   produtos: ProdutosLidos,
 ): Promise<Decisao> {
   const fora = motivoParaFicarFora(cobranca, config, evento);
-  const itens = fora ? [] : await lerItens(cliente, cobranca, produtos);
+  // A cobrança paga que fica fora da nota ainda tem as vendas lidas, só para
+  // consulta: é por elas que a comissão de renovação acha o pagamento do ciclo
+  // novo (a Casa 3, cliente sem nota automática, em dezembro/2026). A decisão
+  // continua a de fora, sem olhar para elas.
+  const soParaConsulta = fora !== null && leVendasMesmoFora(cobranca, evento);
+  const itens = !fora || soParaConsulta ? await lerItens(cliente, cobranca, produtos) : [];
   const decisao = fora ? decisaoDeFora(cobranca, fora) : decidir(cobranca, itens, config, evento);
-  await gravar(cobranca, evento, itens, decisao);
+  await gravar(soParaConsulta ? { ...cobranca, itensLidosFora: true } : cobranca, evento, itens, decisao);
   return decisao;
 }
 
@@ -414,7 +497,12 @@ export async function reclassificar(config: NotasFiscaisConfig, agora = new Date
     const cobranca = linha.cobranca as unknown as CobrancaLida;
     const itens = linha.itens as unknown as ItemClassificado[];
     const evento = linha.evento as Evento;
-    const naoLidos = itens.length === 0 && cobranca.vendasIds.length > 0;
+    // ⚠ As vendas lidas só para consulta (`itensLidosFora`) contam como NÃO lidas:
+    // o cliente que deixa de ser "nunca" tem a cobrança apagada e relida pela
+    // rodada, como antes de 15/12/2026, e não a nota de um pagamento antigo
+    // planejada direto. A comissão não muda o que as notas fazem.
+    const naoLidos =
+      cobranca.vendasIds.length > 0 && (itens.length === 0 || cobranca.itensLidosFora === true);
     const fora = motivoParaFicarFora(cobranca, config, evento);
 
     if (naoLidos && !fora) {

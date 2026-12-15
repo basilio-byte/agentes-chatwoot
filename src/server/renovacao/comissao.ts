@@ -35,6 +35,12 @@ import { diferencaMensal, MESES_POR_PERIODICIDADE } from "./regras";
  *
  * E a cobrança SEM venda ligada no valor exato do contrato renovado é o
  * pagamento dele (`pagamentoPeloValor`, o 2125 em dezembro/2026).
+ *
+ * **Os dois "a conferir" de dezembro/2026 (15/12), confirmados pelo Laércio,
+ * viraram regra:** o cliente sem nota automática passou a ter as vendas da
+ * cobrança paga lidas (`leVendasMesmoFora`, nas notas fiscais) — a Casa 3 entra
+ * sozinha —, e a negociação de atrasados do ciclo anterior deixou de ser pista
+ * (`podeSerARenovacao`) — o 3971 fica em "aguardando".
  */
 
 /** Teto por contrato, em centavos, quando a unidade não tem um próprio. */
@@ -133,6 +139,18 @@ export type CobrancaDaComissao = {
    */
   semVendaLigada?: boolean;
   vendas: VendaDaCobranca[];
+  /**
+   * Na cobrança de NEGOCIAÇÃO de atrasados, as cobranças que ela paga, pela
+   * observação do Conexa (`lerNegociacao`, nas notas fiscais). Ausente ou nula =
+   * não é negociação, ou a linha ainda não foi completada.
+   */
+  negociacao?: CobrancaNegociadaDaComissao[] | null;
+};
+
+export type CobrancaNegociadaDaComissao = {
+  /** `AAAA-MM-DD`. */
+  vencimento: string | null;
+  valorCentavos: number | null;
 };
 
 /**
@@ -227,6 +245,73 @@ export function vendasGravadas(itens: unknown): VendaDaCobranca[] {
     });
   }
   return vendas;
+}
+
+/**
+ * As cobranças que uma negociação paga, do JSON gravado em
+ * `CobrancaFiscal.cobranca.negociacao`. Nula quando não é negociação (ou a linha
+ * ainda não foi completada).
+ */
+export function negociacaoGravada(valor: unknown): CobrancaNegociadaDaComissao[] | null {
+  if (!valor || typeof valor !== "object") return null;
+  const lista = (valor as { cobrancas?: unknown }).cobrancas;
+  if (!Array.isArray(lista)) return null;
+  return lista.map((bruto) => {
+    const c = (bruto ?? {}) as { vencimento?: unknown; valorCentavos?: unknown };
+    const vencimento =
+      typeof c.vencimento === "string" && /^\d{4}-\d{2}-\d{2}$/.test(c.vencimento) ? c.vencimento : null;
+    return { vencimento, valorCentavos: inteiro(c.valorCentavos) };
+  });
+}
+
+/**
+ * A cobrança PODE ser o pagamento da renovação deste contrato? Só a negociação
+ * de atrasados responde "não": quando TODAS as cobranças que ela paga venceram
+ * antes do reajuste e nenhuma está no valor reajustado, ela paga o ciclo
+ * anterior. Foi o 3971 em dezembro/2026 — a negociação 34902 pagava quatro
+ * mensalidades de R$ 113,86 vencidas de janeiro a 22/11, e o reajuste foi em
+ * 24/11 —, que ia para "a conferir" e o Laércio respondeu "não foi renovação".
+ *
+ * Na dúvida, "pode": negociação sem nenhuma cobrança legível, ou com alguma sem
+ * vencimento ou sem valor, continua sendo pista. Cobrança que não é negociação
+ * não passa por aqui.
+ */
+export function podeSerARenovacao(
+  c: Pick<ContratoDaComissao, "reajusteEm" | "valorAtualCentavos">,
+  cob: Pick<CobrancaDaComissao, "negociacao">,
+): boolean {
+  const negociadas = cob.negociacao;
+  if (!negociadas || !negociadas.length) return true;
+  return negociadas.some(
+    (n) =>
+      n.vencimento === null ||
+      n.valorCentavos === null ||
+      !c.reajusteEm ||
+      n.vencimento >= c.reajusteEm ||
+      Math.abs(n.valorCentavos - c.valorAtualCentavos) <= 1,
+  );
+}
+
+/**
+ * As negociações de atrasados pagas no mês que NÃO são a renovação
+ * (`podeSerARenovacao`): entram no motivo de "aguardando", para quem lê saber
+ * por que o pagamento do cliente não contou.
+ */
+export function negociacoesDeAtrasados(
+  c: ContratoDaComissao,
+  cobrancas: CobrancaDaComissao[],
+  mes: string,
+) {
+  return cobrancas.filter(
+    (cob) =>
+      cob.clienteId === c.clienteId &&
+      !!cob.pagaEm &&
+      mesDaComissao(cob.pagaEm) === mes &&
+      cob.pagaEm >= (c.reajusteEm ?? "") &&
+      cob.semVendaLigada === true &&
+      !!cob.negociacao?.length &&
+      !podeSerARenovacao(c, cob),
+  );
 }
 
 /** `AAAA-MM` somado de `n` meses. */
@@ -441,7 +526,9 @@ export function pagamentoDoCiclo(
  * A cobrança SEM venda nenhuma no Conexa também é pista, de qualquer tipo (o
  * 2125 em dezembro/2026 pagou a renovação anual por uma cobrança avulsa sem
  * produto). No valor exato do contrato, ela nem chega aqui: é o pagamento
- * (`pagamentoPeloValor`).
+ * (`pagamentoPeloValor`). ⚠ Menos a NEGOCIAÇÃO de atrasados do ciclo anterior
+ * (`podeSerARenovacao`, 15/12/2026): a observação do Conexa diz que ela paga
+ * cobranças vencidas antes do reajuste, e o contrato fica em "aguardando".
  *
  * Cobrança de R$ 0 não é pista: não pagou nada.
  */
@@ -464,7 +551,8 @@ export function pistasDePagamento(
     if (cob.valorCentavos === 0) return false;
     const doContrato = cob.vendas.filter((v) => v.contratoId === c.contratoId);
     if (doContrato.length) return !doContrato.every(ehAntiga);
-    if (cob.semVendaLigada) return true;
+    // A negociação de atrasados do ciclo anterior não é pista (o 3971 em dezembro/2026).
+    if (cob.semVendaLigada) return podeSerARenovacao(c, cob);
     const temContrato = cob.vendas.some((v) => v.contratoId !== null);
     return (cob.tipo ?? "").toLowerCase() === "contractual" && !temContrato;
   });
@@ -506,7 +594,10 @@ export function pagamentoPeloValor(
         cob.semVendaLigada === true &&
         !!cob.pagaEm &&
         cob.pagaEm >= (c.reajusteEm as string) &&
-        mesmoValor(cob, c),
+        mesmoValor(cob, c) &&
+        // A negociação que só paga atrasados do ciclo anterior não é a renovação,
+        // nem quando o total (com juros) cai, por acaso, no valor do contrato.
+        podeSerARenovacao(c, cob),
     )
     .sort((a, b) => (a.pagaEm as string).localeCompare(b.pagaEm as string) || a.id - b.id);
 
@@ -835,7 +926,11 @@ export function apurarComissao(entrada: {
         const ids = pistas.map((p) => p.id).join(", ");
         conferir.push(pendente(c, `${encerrado}o cliente pagou no mês (cobrança ${ids}), mas ${pagamento.motivo}`));
       } else {
-        aguardando.push(pendente(c, `${encerrado}${pagamento.motivo}`));
+        const negociacoes = negociacoesDeAtrasados(c, cobrancas, mes).map((n) => n.id);
+        const nota = negociacoes.length
+          ? ` (a negociação ${negociacoes.join(", ")} paga só cobranças vencidas antes do reajuste)`
+          : "";
+        aguardando.push(pendente(c, `${encerrado}${pagamento.motivo}${nota}`));
       }
       continue;
     }

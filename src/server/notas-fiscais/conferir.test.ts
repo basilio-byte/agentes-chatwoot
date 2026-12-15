@@ -54,8 +54,18 @@ vi.mock("@/lib/db", () => ({
         ),
     },
     cobrancaFiscal: {
-      findMany: async ({ where }: { where: { cobrancaId?: { in: number[] }; modo?: string } }) => {
+      findMany: async ({
+        where,
+      }: {
+        where: { cobrancaId?: { in: number[] }; modo?: string; evento?: string; valorCentavos?: { gt: number } };
+      }) => {
         if (where.cobrancaId) return linhas.filter((l) => where.cobrancaId!.in.includes(l.cobrancaId));
+        // A varredura de `completarLeituras`: pagas, com valor.
+        if (where.evento) {
+          return linhas.filter(
+            (l) => l.evento === where.evento && (l.valorCentavos as number) > (where.valorCentavos?.gt ?? -1),
+          );
+        }
         return linhas.filter((l) => l.modo === where.modo);
       },
       create: async ({ data }: { data: Omit<Linha, "id" | "criadaEm"> }) => {
@@ -205,12 +215,38 @@ describe("notas fiscais em modo sombra", () => {
     expect(linhas.map((l) => l.cobrancaId).sort()).toEqual([900, 901]);
   });
 
-  it("cliente 'nunca' fica fora SEM ler as vendas", async () => {
+  it("⚠ cliente 'nunca' fica fora da nota, mas a cobrança paga tem as vendas lidas (para a comissão de renovação)", async () => {
     config = { ...config, clientes: [{ clienteId: 970, regra: "nunca" }] };
     pagas = [cobranca(900, [1])];
     await rodar();
+    expect(chamadas).toEqual(["listar:paid:2026-10-05:", "venda:1", "produto:2970"]);
+    expect(linhas[0]).toMatchObject({
+      situacao: "FORA_DA_REGRA",
+      motivo: "cliente marcado sem nota automática na tela",
+      notas: [],
+      itens: [expect.objectContaining({ id: 1, valorCentavos: 14900 })],
+      cobranca: expect.objectContaining({ itensLidosFora: true }),
+    });
+  });
+
+  it("cobrança de R$ 0 fora da nota continua SEM ler as vendas", async () => {
+    pagas = [cobranca(900, [1], { amount: 0, paidAmount: 0 })];
+    await rodar();
     expect(chamadas).toEqual(["listar:paid:2026-10-05:"]);
     expect(linhas[0]).toMatchObject({ situacao: "FORA_DA_REGRA", itens: [] });
+  });
+
+  it("a negociação de atrasados é gravada com o que ela paga, lido da observação", async () => {
+    pagas = [
+      cobranca(905, [], {
+        type: "loose",
+        notes: "Parcela 1 de 1 da negociação das seguintes cobranças:\n# ID: 22158 | Vencimento: 22/01/2026 | Valor: 113,86",
+      }),
+    ];
+    await rodar();
+    expect(linhas[0].cobranca).toMatchObject({
+      negociacao: { parcela: 1, deParcelas: 1, cobrancas: [{ id: 22158, vencimento: "2026-01-22", valorCentavos: 11386 }] },
+    });
   });
 
   it("clientes 'antes': lê as em aberto deles e fica só com as geradas na janela", async () => {
@@ -231,6 +267,108 @@ describe("notas fiscais em modo sombra", () => {
     expect(r.erro).toMatch(/desligada/);
     expect(estadoDaIntegracao).toMatchObject({ status: "ERROR" });
     expect(linhas).toEqual([]);
+  });
+
+  describe("completar as linhas gravadas antes de 15/12/2026", () => {
+    /** Uma linha como a rodada gravava antes: fora da nota, sem as vendas lidas e sem a chave da negociação. */
+    const antiga = (cobrancaId: number, extra: Record<string, unknown> = {}) => {
+      const lida = {
+        id: cobrancaId,
+        empresaId: 3,
+        clienteId: 70 + cobrancaId,
+        tipo: "contractual",
+        status: "paid",
+        valorCentavos: 14900,
+        valorAtualCentavos: 14900,
+        valorPagoCentavos: 14900,
+        descontoCentavos: 0,
+        quitadaEm: "2026-10-01",
+        competencia: "2026-10-01",
+        criadaEm: "2026-09-24",
+        retemIss: false,
+        valorIssCentavos: 0,
+        notaNoConexa: null,
+        vendasIds: [1],
+        ...extra,
+      };
+      linhas.push({
+        id: `a${cobrancaId}`,
+        cobrancaId,
+        criadaEm: AGORA,
+        modo: "sombra",
+        evento: "quitada",
+        quitadaEm: lida.quitadaEm,
+        valorCentavos: lida.valorCentavos,
+        situacao: "FORA_DA_REGRA",
+        motivo: "cliente marcado sem nota automática na tela",
+        cobranca: lida,
+        itens: [],
+        notas: [],
+        observacoes: [],
+      });
+    };
+
+    it("lê as vendas da paga que ficou fora e a observação da que não tem venda — sem mudar a decisão", async () => {
+      antiga(800);
+      antiga(801, { vendasIds: [], tipo: "loose" });
+      pagas = [
+        cobranca(801, [], {
+          type: "loose",
+          notes: "Parcela 1 de 1 da negociação das seguintes cobranças:\n# ID: 9 | Vencimento: 22/01/2026 | Valor: 113,86",
+        }),
+      ];
+      // A 801 já está gravada: a rodada não a lê como nova, só a completa.
+      const r = await rodar();
+      expect(r).toMatchObject({ novas: 0, completadas: 2 });
+      expect(chamadas).toEqual(["listar:paid:2026-10-05:", "venda:1", "produto:2970", "cobranca:801"]);
+      const por = (id: number) => linhas.find((l) => l.cobrancaId === id)!;
+      expect(por(800)).toMatchObject({
+        situacao: "FORA_DA_REGRA",
+        notas: [],
+        itens: [expect.objectContaining({ id: 1 })],
+        cobranca: expect.objectContaining({ itensLidosFora: true }),
+      });
+      expect(por(801).cobranca).toMatchObject({ negociacao: { cobrancas: [{ id: 9, valorCentavos: 11386 }] } });
+
+      // Completas, a rodada seguinte não lê nada a mais.
+      chamadas = [];
+      reiniciarRelogioDasNotas();
+      expect(await rodar()).not.toHaveProperty("completadas");
+      expect(chamadas).toEqual(["listar:paid:2026-10-05:"]);
+    });
+
+    it("a cobrança sem venda que não é negociação fica marcada como lida (nula), e não é relida", async () => {
+      antiga(802, { vendasIds: [], tipo: "loose" });
+      pagas = [cobranca(802, [], { type: "loose", notes: "Cobrança parcelada ( 2 de 3 )" })];
+      await rodar();
+      expect(linhas[0].cobranca).toMatchObject({ negociacao: null });
+    });
+
+    it("⚠ falha numa não para as outras, e a que falhou não toma a vez delas na rodada seguinte", async () => {
+      antiga(803, { vendasIds: [1] });
+      antiga(804, { vendasIds: [3] });
+      vendaQueFalha = 1;
+      const r = await rodar();
+      expect(r).toMatchObject({ completadas: 1 });
+      const por = (id: number) => linhas.find((l) => l.cobrancaId === id)!;
+      expect(por(803).itens).toEqual([]);
+      expect(por(804).itens).toEqual([expect.objectContaining({ id: 3 })]);
+
+      chamadas = [];
+      reiniciarRelogioDasNotas();
+      // O reinício do relógio (de teste) também esquece a falha: é o mesmo que um boot novo.
+      vendaQueFalha = null;
+      await rodar();
+      expect(por(803).itens).toEqual([expect.objectContaining({ id: 1 })]);
+    });
+
+    it("cobrança de R$ 0 não é completada", async () => {
+      antiga(805, { valorCentavos: 0 });
+      pagas = [];
+      const r = await rodar();
+      expect(r).not.toHaveProperty("completadas");
+      expect(chamadas).toEqual(["listar:paid:2026-10-05:"]);
+    });
   });
 
   describe("reclassificar ao salvar a tabela", () => {
@@ -318,7 +456,7 @@ describe("notas fiscais em modo sombra", () => {
       });
     });
 
-    it("⚠ quem ficou fora sem os itens lidos e agora entraria é apagado, para a rodada ler de novo", async () => {
+    it("⚠ quem ficou fora (com as vendas lidas só para consulta) e agora entraria é apagado, para a rodada ler de novo", async () => {
       config = { ...config, clientes: [{ clienteId: 970, regra: "nunca" }] };
       pagas = [cobranca(900, [1])];
       await rodar();

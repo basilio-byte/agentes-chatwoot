@@ -13,8 +13,11 @@ import {
   ehNomeDeSala,
   formatarReais,
   lerCobranca,
+  lerNegociacao,
   lerVenda,
+  leVendasMesmoFora,
   motivoParaFicarFora,
+  oQueFaltaLer,
   type CobrancaLida,
   type ItemClassificado,
 } from "./regras";
@@ -524,5 +527,85 @@ describe("janela da rodada", () => {
     expect(desdeQuando("2026-10-05", "2026-10-03")).toBe("2026-10-03");
     expect(desdeQuando("2026-10-05", "2026-09-01")).toBe("2026-09-28");
     expect(desdeQuando("2026-10-05", "2026-10-09")).toBe("2026-10-05");
+  });
+});
+
+describe("a observação da negociação de atrasados (15/12/2026)", () => {
+  /** O formato que o Conexa escreve, conferido nas negociações pagas desde outubro/2026. */
+  const observacao = [
+    "Parcela 1 de 1 da negociação das seguintes cobranças:",
+    "# ID: 21001 | Vencimento: 22/01/2026 | Valor: 113,86",
+    "# ID: 21002 | Vencimento: 22/04/2026 | Valor: 1.149,06",
+    "# ID: 21003 | Vencimento: 22/06/2026 | Valor: 90",
+  ].join("\n");
+
+  it("lê parcela, vencimento e valor de cada cobrança negociada", () => {
+    expect(lerNegociacao(observacao)).toEqual({
+      parcela: 1,
+      deParcelas: 1,
+      cobrancas: [
+        { id: 21001, vencimento: "2026-01-22", valorCentavos: 11386 },
+        { id: 21002, vencimento: "2026-04-22", valorCentavos: 114906 },
+        { id: 21003, vencimento: "2026-06-22", valorCentavos: 9000 },
+      ],
+    });
+  });
+
+  it("parcela de uma negociação em várias, com quebra de linha do Windows", () => {
+    const n = lerNegociacao(
+      "Parcela 2 de 11 da negociação das seguintes cobranças:\r\n# ID: 30500 | Vencimento: 19/10/2026 | Valor: 978,10",
+    );
+    expect(n).toMatchObject({ parcela: 2, deParcelas: 11, cobrancas: [{ id: 30500, valorCentavos: 97810 }] });
+  });
+
+  it("as outras observações automáticas não são negociação", () => {
+    expect(lerNegociacao("Cobrança parcelada ( 2 de 3 ) ")).toBeNull();
+    expect(
+      lerNegociacao("Cobrança gerada devido a quitação parcial da cobrança n° 30001 onde o valor pago foi 579,32"),
+    ).toBeNull();
+    expect(lerNegociacao("")).toBeNull();
+    expect(lerNegociacao(null)).toBeNull();
+    expect(lerNegociacao(undefined)).toBeNull();
+  });
+
+  it("linha torta vira campo nulo, não palpite; cabeçalho sem linha legível é lista vazia", () => {
+    expect(
+      lerNegociacao("Parcela 1 de 1 da negociação das seguintes cobranças:\n# ID: 7 | Vencimento: ? | Valor: ?")!
+        .cobrancas,
+    ).toEqual([{ id: 7, vencimento: null, valorCentavos: null }]);
+    expect(lerNegociacao("Parcela 1 de 1 da negociação das seguintes cobranças:")!.cobrancas).toEqual([]);
+  });
+
+  it("a cobrança lida da API leva a negociação junto (nula quando não é)", () => {
+    expect(lerCobranca(cobrancaBruta({ notes: observacao }))!.negociacao!.cobrancas).toHaveLength(3);
+    expect(lerCobranca(cobrancaBruta({ notes: "qualquer coisa" }))!.negociacao).toBeNull();
+    expect(lerCobranca(cobrancaBruta())!.negociacao).toBeNull();
+  });
+});
+
+describe("vendas lidas mesmo fora da nota, para a comissão de renovação (15/12/2026)", () => {
+  it("só a cobrança paga, com valor e com venda", () => {
+    expect(leVendasMesmoFora(cobranca(), "quitada")).toBe(true);
+    expect(leVendasMesmoFora(cobranca({ amount: 0 }), "quitada")).toBe(false);
+    expect(leVendasMesmoFora(cobranca({ salesIds: [] }), "quitada")).toBe(false);
+    expect(leVendasMesmoFora(cobranca({ status: "unpaid" }), "quitada")).toBe(false);
+    expect(leVendasMesmoFora(cobranca({ status: "unpaid" }), "gerada")).toBe(false);
+  });
+
+  it("o que uma linha antiga ainda precisa ler", () => {
+    const antiga = (extra: Record<string, unknown>) => {
+      const { negociacao: _negociacao, ...semChave } = cobranca(extra);
+      return semChave as CobrancaLida;
+    };
+    // Paga, fora da nota, sem as vendas lidas.
+    expect(oQueFaltaLer(cobranca(), [])).toEqual({ vendas: true, negociacao: false });
+    // Já lida.
+    expect(oQueFaltaLer(cobranca(), [{ id: 1 }])).toBeNull();
+    // Sem venda e de antes da leitura da observação.
+    expect(oQueFaltaLer(antiga({ salesIds: [] }), [])).toEqual({ vendas: false, negociacao: true });
+    // Sem venda, já com a observação lida (mesmo que não seja negociação).
+    expect(oQueFaltaLer(cobranca({ salesIds: [] }), [])).toBeNull();
+    // R$ 0 não precisa de nada.
+    expect(oQueFaltaLer(cobranca({ amount: 0 }), [])).toBeNull();
   });
 });

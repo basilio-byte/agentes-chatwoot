@@ -2905,6 +2905,24 @@ apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
   está ativo) e a contagem dos pagos em outro mês. Contrato de R$ 0 não entra em
   nenhuma, e cobrança de R$ 0 não é pista de pagamento (o 2252 ia para `conferir` por
   uma).
+- **"A conferir" não entra no total**: quem lê soma à mão o que fizer parte. Os dois
+  casos de dezembro/2026, confirmados pelo Laércio em 15/12, viraram regra para não
+  voltarem à lista:
+  1. **Cliente "sem nota automática" tem as vendas da cobrança paga lidas**
+     (`leVendasMesmoFora`, nas notas fiscais). A Casa 3 (3756) pagou set, out (valor
+     antigo) e nov (R$ 148,48, o novo) em 10/12; sem as vendas, a cobrança era só
+     "contratual sem venda ligada" e ia para `conferir`. Com elas, a de novembro é a
+     renovação (R$ 6,50).
+  2. **A negociação de atrasados do ciclo anterior não é pista** (`podeSerARenovacao`).
+     A cobrança da negociação é avulsa e sem venda, e o Conexa escreve na observação o
+     que ela paga (`lerNegociacao`, gravado em `CobrancaFiscal.cobranca.negociacao`).
+     Se TODAS as cobranças negociadas venceram antes do reajuste e nenhuma está no valor
+     reajustado, ela paga o ciclo anterior: o contrato fica em `aguardando`, com o motivo
+     citando a negociação. Foi o 3971 (negociação 34902 de quatro mensalidades de
+     R$ 113,86, a última vencida em 22/11, lote em 24/11): "não foi renovação, só em
+     janeiro". Na dúvida (linha sem vencimento ou valor, ou nenhuma legível), continua
+     pista; e a negociação de atrasados também não conta como pagamento pelo valor, nem
+     com o total caindo por acaso no valor do contrato.
 - ⚠ **Novembro/2026 foi fechado à mão** (R$ 1.791,96 na planilha). O sistema dá
   R$ 1.277,47 para o mesmo mês (era R$ 1.043,10 antes da fatura anterior): o 2190 em
   `conferir` (R$ 500), sete contratos renovados antes de o retrato existir, três pagos
@@ -3396,6 +3414,24 @@ a tela na aba "Notas fiscais" de Integrações.
   ("aguardando código"); retenção de ISS e vendas que não somam a cobrança vão
   para "conferir". Item de R$ 0 (descontado do pacote) fica fora da nota e não
   segura nada.
+- **A cobrança paga que fica FORA da nota também tem as vendas lidas** (15/12/2026,
+  `leVendasMesmoFora`): cliente "nunca", nota já registrada no Conexa, cliente "antes"
+  gerada antes do início. Não é para a nota — a decisão continua a de fora —, é para a
+  comissão de renovação, que acha o pagamento pela venda do contrato
+  (`CobrancaFiscal` é a fonte de pagamentos dela). R$ 0, não paga ou sem venda continua
+  sem leitura. ⚠ A linha leva `itensLidosFora: true`, e `reclassificar` trata essas
+  vendas como NÃO lidas: o cliente que deixa de ser "nunca" tem a cobrança apagada e
+  relida pela rodada, como antes, e não a nota de um pagamento antigo planejada direto.
+  A comissão não muda o que as notas emitem.
+- **A observação da cobrança é lida** (`lerNegociacao`): na negociação de atrasados, o
+  Conexa escreve "Parcela X de Y da negociação das seguintes cobranças:" e uma linha por
+  cobrança (`# ID | Vencimento | Valor`); vai para `cobranca.negociacao` (nula quando não
+  é negociação). A listagem `GET /charges` traz `notes` (conferido em 15/12/2026).
+- **As linhas gravadas antes de 15/12 são completadas pela própria rodada**
+  (`completarLeituras`, até 10 por rodada): vendas da paga que ficou fora e observação
+  da que não tem venda. Eram ~80; a varredura do banco para quando não acha mais nada, e
+  volta a conferir uma vez por boot. Só acrescenta `itens` e as chaves do JSON — situação,
+  motivo e notas planejadas não mudam.
 - **Regras POR PRODUTO vencem a categoria** (resposta do Financeiro em
   05/10/2026: bebida e afins não têm CNAE e não entram na nota de serviço; a
   multa segue o contrato). A categoria do Conexa não separa o que a Seahub

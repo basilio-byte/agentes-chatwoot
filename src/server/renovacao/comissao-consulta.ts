@@ -8,6 +8,7 @@ import {
   type CobrancaDaComissao,
   type ContratoAtivo,
   inteiro,
+  negociacaoGravada,
   vendasGravadas,
   type ContratoDaComissao,
 } from "./comissao";
@@ -92,7 +93,12 @@ export async function lerComissao(mes: string): Promise<ComissaoDaTela> {
   const contratos: ContratoDaComissao[] = retratos.map(({ lidoEm: _lidoEm, ...r }) => r);
 
   const cobrancas: CobrancaDaComissao[] = gravadas.map((g) => {
-    const lida = (g.cobranca ?? {}) as { tipo?: unknown; valorPagoCentavos?: unknown; vendasIds?: unknown };
+    const lida = (g.cobranca ?? {}) as {
+      tipo?: unknown;
+      valorPagoCentavos?: unknown;
+      vendasIds?: unknown;
+      negociacao?: unknown;
+    };
     return {
       id: g.cobrancaId,
       empresaId: g.empresaId,
@@ -104,6 +110,7 @@ export async function lerComissao(mes: string): Promise<ComissaoDaTela> {
       // Só "sem venda" quando o Conexa disse que não há nenhuma: lista ausente não é lista vazia.
       semVendaLigada: Array.isArray(lida.vendasIds) && lida.vendasIds.length === 0,
       vendas: vendasGravadas(g.itens),
+      negociacao: negociacaoGravada(lida.negociacao),
     };
   });
 

@@ -84,7 +84,110 @@ export type CobrancaLida = {
   /** Número da NFS-e que o PRÓPRIO Conexa registra, quando registra. */
   notaNoConexa: number | null;
   vendasIds: number[];
+  /**
+   * O que a cobrança de NEGOCIAÇÃO paga, lido da observação que o Conexa
+   * escreve (`lerNegociacao`); `null` quando ela não é negociação. Ausente nas
+   * linhas gravadas antes de 15/12/2026, até a rodada completá-las
+   * (`oQueFaltaLer`).
+   */
+  negociacao?: Negociacao | null;
+  /**
+   * As vendas foram lidas com a cobrança FORA da nota, só para consulta (a
+   * comissão de renovação). ⚠ `reclassificar` as trata como não lidas: com elas,
+   * o cliente que deixasse de ser "nunca" teria a nota de pagamentos antigos
+   * planejada direto, e o comportamento das notas não muda por causa da comissão.
+   */
+  itensLidosFora?: boolean;
 };
+
+/** Uma cobrança que a negociação paga, como a observação do Conexa a lista. */
+export type CobrancaNegociada = {
+  id: number | null;
+  /** `AAAA-MM-DD`. */
+  vencimento: string | null;
+  valorCentavos: number | null;
+};
+
+export type Negociacao = {
+  parcela: number | null;
+  deParcelas: number | null;
+  cobrancas: CobrancaNegociada[];
+};
+
+/**
+ * A cobrança de NEGOCIAÇÃO de atrasados, pela observação que o próprio Conexa
+ * escreve ao negociar (conferida em 15/12/2026 nas ~50 negociações pagas desde
+ * outubro):
+ *
+ *     Parcela 1 de 1 da negociação das seguintes cobranças:
+ *     # ID: 22158 | Vencimento: 22/01/2026 | Valor: 113,86
+ *     # ID: 25648 | Vencimento: 22/04/2026 | Valor: 1.149,06
+ *
+ * A cobrança da negociação é avulsa e não tem venda nenhuma: a observação é o
+ * único lugar que diz o que ela paga. Sem isto, a comissão de renovação lia o
+ * pagamento de atrasados como possível renovação (o 3971 em dezembro/2026).
+ *
+ * As outras observações automáticas ("Cobrança parcelada ( 2 de 3 )", "Cobrança
+ * gerada devido a quitação parcial…") não são negociação: `null`. Cabeçalho
+ * reconhecido sem nenhuma linha legível devolve a lista vazia, que quem usa
+ * trata como "não sei o que ela paga".
+ */
+export function lerNegociacao(notas: unknown): Negociacao | null {
+  if (typeof notas !== "string") return null;
+  const cabecalho =
+    /parcela\s+(\d+)\s+de\s+(\d+)\s+da\s+negocia[çc][ãa]o\s+das\s+seguintes\s+cobran[çc]as/i.exec(notas);
+  if (!cabecalho) return null;
+
+  const cobrancas: CobrancaNegociada[] = [];
+  for (const linha of notas.split(/\r?\n/)) {
+    const id = /\bID:\s*(\d+)/i.exec(linha);
+    if (!id) continue;
+    const vencimento = /Vencimento:\s*(\d{2})\/(\d{2})\/(\d{4})/i.exec(linha);
+    const valor = /Valor:\s*(\d[\d.]*(?:,\d{1,2})?)/i.exec(linha);
+    const reais = valor ? Number(valor[1].replace(/\./g, "").replace(",", ".")) : Number.NaN;
+    cobrancas.push({
+      id: Number(id[1]),
+      vencimento: vencimento ? `${vencimento[3]}-${vencimento[2]}-${vencimento[1]}` : null,
+      valorCentavos: Number.isFinite(reais) ? centavos(reais) : null,
+    });
+  }
+  return { parcela: Number(cabecalho[1]), deParcelas: Number(cabecalho[2]), cobrancas };
+}
+
+/**
+ * A cobrança paga que fica FORA da nota ainda tem as vendas lidas: a comissão de
+ * renovação acha o pagamento do ciclo novo pela venda do contrato dentro da
+ * cobrança (`renovacao/comissao.ts`), e sem as vendas o cliente marcado "sem
+ * nota automática" ia sempre para "a conferir" (a Casa 3 em dezembro/2026).
+ * São poucas (10 de outubro a dezembro/2026). Cobrança de R$ 0, não paga ou sem
+ * venda continua sem leitura: não há o que provar com ela.
+ */
+export function leVendasMesmoFora(
+  cobranca: Pick<CobrancaLida, "status" | "valorCentavos" | "vendasIds">,
+  evento: Evento,
+): boolean {
+  return (
+    evento === "quitada" &&
+    cobranca.status === "paid" &&
+    cobranca.valorCentavos > 0 &&
+    cobranca.vendasIds.length > 0
+  );
+}
+
+/**
+ * O que uma linha gravada antes de 15/12/2026 ainda precisa ler do Conexa:
+ * as vendas da cobrança paga que ficou fora sem lê-las, e a observação da
+ * cobrança sem venda (que pode ser negociação). `null` = nada.
+ */
+export function oQueFaltaLer(
+  cobranca: CobrancaLida,
+  itens: unknown,
+): { vendas: boolean; negociacao: boolean } | null {
+  const semItens = !Array.isArray(itens) || itens.length === 0;
+  const vendas = semItens && leVendasMesmoFora(cobranca, "quitada");
+  const negociacao = cobranca.vendasIds.length === 0 && !("negociacao" in cobranca);
+  return vendas || negociacao ? { vendas, negociacao } : null;
+}
 
 export function lerCobranca(bruto: Record<string, unknown>): CobrancaLida | null {
   const id = inteiro(bruto.chargeId ?? bruto.id);
@@ -118,6 +221,8 @@ export function lerCobranca(bruto: Record<string, unknown>): CobrancaLida | null
     vendasIds: Array.isArray(bruto.salesIds)
       ? bruto.salesIds.map(inteiro).filter((n): n is number => n !== null)
       : [],
+    // A listagem (`GET /charges`) também traz `notes`: conferido em 15/12/2026.
+    negociacao: lerNegociacao(bruto.notes),
   };
 }
 

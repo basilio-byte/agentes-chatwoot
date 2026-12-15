@@ -6,6 +6,7 @@ import {
   vendasGravadas,
   levasDaComissao,
   mesesDaComissao,
+  negociacaoGravada,
   periodicidadeDoNome,
   reajusteDoCiclo,
   TETO_PADRAO_CENTAVOS,
@@ -315,6 +316,189 @@ describe("pago por cobrança sem venda ligada (o 2125)", () => {
     const r = apurarComissao({ mes: "2026-12", contratos: [contrato()], cobrancas: [zerada] });
     expect(r.conferir).toHaveLength(0);
     expect(r.aguardando).toHaveLength(1);
+  });
+});
+
+describe("os dois 'a conferir' de dezembro/2026, confirmados pelo Laércio (15/12)", () => {
+  /** (3756) Casa 3: Batial mensal da leva de novembro, R$ 141,98 → R$ 148,48 no lote de 23/10. */
+  const casa3 = contrato({
+    contratoId: 7184,
+    clienteId: 3756,
+    leva: "2026-11",
+    fidelidade: "2026-11-25",
+    valorCentavos: 14_848,
+    valorAtualCentavos: 14_848,
+    reajusteDoRetrato: "2026-10-23",
+    reajusteEm: "2026-10-23",
+    reajustePct: 4.58,
+  });
+  /** As três pagas em 10/12, cada uma com a venda do contrato e uma de R$ 0 de outro. */
+  const mensalidade = (id: number, venda: number, valor: number) =>
+    cobranca({
+      id,
+      empresaId: 4,
+      clienteId: 3756,
+      pagaEm: "2026-12-10",
+      valorCentavos: valor,
+      valorPagoCentavos: valor,
+      vendas: [
+        { id: venda, contratoId: 7184, valorCentavos: valor },
+        { id: venda + 1, contratoId: 9406, valorCentavos: 0 },
+      ],
+    });
+
+  it("Casa 3: com as vendas lidas, a mensalidade de novembro no valor novo é a renovação — R$ 6,50", () => {
+    const r = apurarComissao({
+      mes: "2026-12",
+      contratos: [casa3],
+      cobrancas: [
+        mensalidade(30713, 85248, 14_198),
+        mensalidade(31956, 88909, 14_198),
+        mensalidade(33195, 91892, 14_848),
+      ],
+    });
+    expect(r.conferir).toHaveLength(0);
+    expect(r.linhas).toHaveLength(1);
+    expect(r.linhas[0]).toMatchObject({
+      contratoId: 7184,
+      cobrancaId: 33195,
+      anteriorCentavos: 14_198,
+      origemDoAnterior: "deduzido",
+      comissaoCentavos: 650,
+    });
+  });
+
+  it("Casa 3 sem as vendas lidas (como era até 15/12): vai para 'a conferir'", () => {
+    const semItens = [30713, 31956, 33195].map((id) =>
+      cobranca({ id, clienteId: 3756, pagaEm: "2026-12-10", valorCentavos: 14_198, vendas: [] }),
+    );
+    const r = apurarComissao({ mes: "2026-12", contratos: [casa3], cobrancas: semItens });
+    expect(r.linhas).toHaveLength(0);
+    expect(r.conferir).toHaveLength(1);
+  });
+
+  /** (3971): Litoral mensal da leva de janeiro, R$ 113,86 → R$ 119,13 no lote de 24/11. */
+  const c3971 = contrato({
+    contratoId: 7754,
+    clienteId: 3971,
+    leva: "2027-01",
+    fidelidade: "2027-01-21",
+    valorCentavos: 11_386,
+    valorAtualCentavos: 11_913,
+    reajusteDoRetrato: "2025-12-19",
+    reajusteEm: "2026-11-24",
+    reajustePct: 4.63,
+  });
+  /** Pagou em 02/12 a fatura de fevereiro, no valor antigo. */
+  const atrasada = cobranca({
+    id: 22158,
+    empresaId: 4,
+    clienteId: 3971,
+    pagaEm: "2026-12-02",
+    valorCentavos: 11_386,
+    valorPagoCentavos: 11_386,
+    vendas: [{ id: 65773, contratoId: 7754, valorCentavos: 11_386 }],
+  });
+  /** E em 03/12 a negociação 34902: quatro mensalidades de R$ 113,86, a última vencida em 22/11. */
+  const negociacao = cobranca({
+    id: 34902,
+    empresaId: 4,
+    clienteId: 3971,
+    tipo: "loose",
+    pagaEm: "2026-12-03",
+    valorCentavos: 49_137,
+    valorPagoCentavos: 49_137,
+    semVendaLigada: true,
+    vendas: [],
+    negociacao: ["2026-01-22", "2026-04-22", "2026-06-22", "2026-11-22"].map((vencimento) => ({
+      vencimento,
+      valorCentavos: 11_386,
+    })),
+  });
+
+  it("3971: a negociação de atrasados do ciclo anterior não é pista — 'aguardando', dizendo por quê", () => {
+    const r = apurarComissao({ mes: "2026-12", contratos: [c3971], cobrancas: [atrasada, negociacao] });
+    expect(r.linhas).toHaveLength(0);
+    expect(r.conferir).toHaveLength(0);
+    expect(r.aguardando).toHaveLength(1);
+    expect(r.aguardando[0].motivo).toContain("ciclo anterior");
+    expect(r.aguardando[0].motivo).toContain("a negociação 34902 paga só cobranças vencidas antes do reajuste");
+  });
+
+  it("3971 sem a observação lida (como era até 15/12): vai para 'a conferir'", () => {
+    const semObservacao = { ...negociacao, negociacao: undefined };
+    const r = apurarComissao({ mes: "2026-12", contratos: [c3971], cobrancas: [atrasada, semObservacao] });
+    expect(r.conferir).toHaveLength(1);
+    expect(r.conferir[0].motivo).toContain("34902");
+  });
+
+  it("negociação que inclui uma cobrança vencida DEPOIS do reajuste continua indo para uma pessoa", () => {
+    const comNova = {
+      ...negociacao,
+      negociacao: [...negociacao.negociacao!, { vencimento: "2026-12-22", valorCentavos: 11_913 }],
+    };
+    const r = apurarComissao({ mes: "2026-12", contratos: [c3971], cobrancas: [atrasada, comNova] });
+    expect(r.conferir).toHaveLength(1);
+  });
+
+  it("negociação com uma cobrança no valor reajustado continua indo para uma pessoa, mesmo vencida antes", () => {
+    const comValorNovo = {
+      ...negociacao,
+      negociacao: [{ vencimento: "2026-11-20", valorCentavos: 11_913 }],
+    };
+    const r = apurarComissao({ mes: "2026-12", contratos: [c3971], cobrancas: [atrasada, comValorNovo] });
+    expect(r.conferir).toHaveLength(1);
+  });
+
+  it("negociação sem nenhuma cobrança legível, ou com uma sem vencimento: na dúvida, continua pista", () => {
+    for (const lista of [[], [{ vencimento: null, valorCentavos: 11_386 }]]) {
+      const r = apurarComissao({
+        mes: "2026-12",
+        contratos: [c3971],
+        cobrancas: [atrasada, { ...negociacao, negociacao: lista }],
+      });
+      expect(r.conferir).toHaveLength(1);
+    }
+  });
+
+  it("⚠ negociação de atrasados com o total, por acaso, no valor do contrato não é o pagamento pelo valor", () => {
+    const noValor = { ...negociacao, valorCentavos: 11_913, valorPagoCentavos: 11_913 };
+    const r = apurarComissao({ mes: "2026-12", contratos: [c3971], cobrancas: [atrasada, noValor] });
+    expect(r.linhas).toHaveLength(0);
+    expect(r.aguardando).toHaveLength(1);
+  });
+
+  it("a negociação de UMA cobrança no valor reajustado, sem juros, é o pagamento pelo valor", () => {
+    const daRenovacao = {
+      ...negociacao,
+      valorCentavos: 11_913,
+      valorPagoCentavos: 11_913,
+      negociacao: [{ vencimento: "2026-12-22", valorCentavos: 11_913 }],
+    };
+    const r = apurarComissao({ mes: "2026-12", contratos: [c3971], cobrancas: [atrasada, daRenovacao] });
+    expect(r.linhas).toHaveLength(1);
+    expect(r.linhas[0]).toMatchObject({ cobrancaId: 34902, pagoSemVenda: true });
+  });
+});
+
+describe("negociação gravada na cobrança", () => {
+  it("lê vencimento e valor de cada cobrança negociada; o que não é negociação é nulo", () => {
+    expect(
+      negociacaoGravada({
+        parcela: 1,
+        deParcelas: 1,
+        cobrancas: [
+          { id: 1, vencimento: "2026-01-22", valorCentavos: 11_386 },
+          { id: 2, vencimento: "22/01/2026", valorCentavos: "x" },
+        ],
+      }),
+    ).toEqual([
+      { vencimento: "2026-01-22", valorCentavos: 11_386 },
+      { vencimento: null, valorCentavos: null },
+    ]);
+    expect(negociacaoGravada(null)).toBeNull();
+    expect(negociacaoGravada(undefined)).toBeNull();
+    expect(negociacaoGravada({})).toBeNull();
   });
 });
 
