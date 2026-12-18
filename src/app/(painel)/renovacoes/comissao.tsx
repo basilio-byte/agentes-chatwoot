@@ -188,9 +188,11 @@ export function ComissaoDaRenovacao({
 
       <Aviso tone="warning">
         Novembro de 2026 foi fechado à mão: o retrato dos valores só existe desde 10/11, e o
-        número desta tela não é o oficial daquele mês. A One (teto de R$ 1.000) só é lida desde
-        15/12/2026: entram os reajustes lançados no Conexa da Seahub depois da migração de 25/11, e
-        não os feitos antes, no Conexa da One.
+        número desta tela não é o oficial daquele mês. O teto de R$ 1.000 vale para o plano com
+        &quot;(ONE Empreendimentos)&quot; no nome; qualquer outro plano, inclusive as salas
+        privativas que passaram para a unidade da One, tem teto de {reais(TETO_PADRAO_CENTAVOS)}. A
+        One só é lida desde 15/12/2026: entram os reajustes lançados no Conexa da Seahub depois da
+        migração de 25/11, e não os feitos antes, no Conexa da One.
         {!apuracao.ativosLidosEm && (
           <>
             {" "}

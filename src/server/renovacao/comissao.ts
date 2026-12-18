@@ -12,8 +12,9 @@ import { diferencaMensal, MESES_POR_PERIODICIDADE } from "./regras";
  * - **A base é a diferença**: valor renovado menos o valor de antes do lote,
  *   POR MÊS (no plano anual, dividida por 12; no semestral, por 6) — a mesma
  *   conta de `diferencaMensal`, que a tela da leva já mostra.
- * - **Teto de R$ 500 por CONTRATO** (R$ 1.000 na unidade da One). Por contrato,
- *   não por cliente: quem tem dois contratos tem dois tetos.
+ * - **Teto de R$ 500 por CONTRATO** (R$ 1.000 no plano da One, pelo nome dele:
+ *   `tetoDoPlano`). Por contrato, não por cliente: quem tem dois contratos tem
+ *   dois tetos.
  * - **Só conta o que foi PAGO, no mês do pagamento.** Inadimplência, churn e
  *   negativado não descontam nada: só deixam de somar.
  * - **A janela é das levas M−3 a M+1**: paga em dezembro pode ser a renovação
@@ -46,14 +47,15 @@ import { diferencaMensal, MESES_POR_PERIODICIDADE } from "./regras";
 /** Teto por contrato, em centavos, quando a unidade não tem um próprio. */
 export const TETO_PADRAO_CENTAVOS = 50_000;
 
+/** Teto por contrato da One, em centavos: R$ 1.000, regra do Laércio. */
+export const TETO_DA_ONE_CENTAVOS = 100_000;
+
 /**
- * Teto por unidade do Conexa, em centavos: R$ 1.000 na One, regra do Laércio.
- * A unidade dela é a 5 ("ONE - OLIVEIRA NETO EMPREENDIMENTOS LTDA"), que o
- * token só passou a ver em 15/12/2026. O teto vale pela unidade da COBRANÇA que
- * pagou (a das notas fiscais, que leem a cobrança da One e a deixam fora da
- * nota, sem empresa na Spedy).
+ * A marca que o Conexa põe no nome de todo plano da One: "Loja 29 - Shopping
+ * Seaway (ONE Empreendimentos) - mensal". Comparada sem acento, caixa nem espaço
+ * repetido (`nomeDoPlano`).
  */
-export const TETO_POR_UNIDADE: Readonly<Record<number, number>> = { 5: 100_000 };
+export const MARCA_DA_ONE = "(ONE Empreendimentos)";
 
 /** Quem recebe, e quanto de cada real. A última pessoa fica com o centavo que sobrar. */
 export const DIVISAO: readonly { nome: string; parte: number }[] = [
@@ -457,9 +459,26 @@ export function valorDeAntes(
   return { motivo: "sem o valor de antes do reajuste (nem fatura anterior, nem retrato de antes do lote, nem percentual)" };
 }
 
-/** O teto do contrato, pela unidade da cobrança que pagou. */
-export function tetoDaUnidade(empresaId: number) {
-  return TETO_POR_UNIDADE[empresaId] ?? TETO_PADRAO_CENTAVOS;
+/** O plano é da One? O nome dele traz "(ONE Empreendimentos)". */
+export function ehPlanoDaOne(plano: string | null | undefined) {
+  return nomeDoPlano(plano).includes(nomeDoPlano(MARCA_DA_ONE));
+}
+
+/**
+ * O teto do contrato, pelo NOME DO PLANO: R$ 1.000 no da One, R$ 500 em qualquer
+ * outro.
+ *
+ * ⚠ Não é pela unidade do Conexa, e foi assim até 18/12/2026. A One tem unidade
+ * própria (a 5), mas a Duda está transferindo as salas privativas da Seahub para
+ * ela — a partir de janeiro, todas — e elas mantêm o nome do plano ("Contrato:
+ * Sala 08 - Loja 14 Mensal"). Pela unidade, essas salas passariam a render teto
+ * de R$ 1.000, e o Laércio quer R$ 500: "Todos relativo a Salas Privativas" e
+ * "Vão manter o nome" foram as respostas dele. Foi ele quem apontou a saída ("todos
+ * os planos da One têm '(ONE Empreendimentos)' no nome"). Nome sem plano (nulo)
+ * cai no teto da Seahub.
+ */
+export function tetoDoPlano(plano: string | null | undefined) {
+  return ehPlanoDaOne(plano) ? TETO_DA_ONE_CENTAVOS : TETO_PADRAO_CENTAVOS;
 }
 
 /** A comissão de um contrato: a diferença por mês, nunca negativa, até o teto. */
@@ -787,7 +806,7 @@ export function trocasNaRenovacao(entrada: {
 
     const diferencaCentavos = Math.round(novo.valorCentavos! / mesesNovo - anteriorCentavos / mesesAntigo);
     const empresaId = empresaDa.get(cobrancaId) ?? 0;
-    const tetoCentavos = tetoDaUnidade(empresaId);
+    const tetoCentavos = tetoDoPlano(novo.plano);
     resultado.linhas.push({
       contratoId: novo.contratoId,
       clienteId: novo.clienteId,
@@ -994,7 +1013,7 @@ export function apurarComissao(entrada: {
       diferencaMensal(antes.centavos, c.valorAtualCentavos, c.periodicidade),
     );
     const empresaId = empresaDa.get(evidencia.cobrancaId) ?? 0;
-    const tetoCentavos = tetoDaUnidade(empresaId);
+    const tetoCentavos = tetoDoPlano(c.plano);
     const comissaoCentavos = comissaoDoContrato(diferencaCentavos, tetoCentavos);
 
     linhas.push({

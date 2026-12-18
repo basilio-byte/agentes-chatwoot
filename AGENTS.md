@@ -2852,7 +2852,7 @@ apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
 
 - **As regras são do Laércio** (prints de 01, 02 e 10/12/2026): base = valor renovado menos
   o da **fatura anterior** ao reajuste, **por mês** (`diferencaMensal`: anual ÷ 12, semestral ÷ 6);
-  **teto de R$ 500 por CONTRATO** (R$ 1.000 na unidade da One); só conta o que foi
+  **teto de R$ 500 por CONTRATO** (R$ 1.000 no plano da One, pelo nome — ver `tetoDoPlano`, abaixo); só conta o que foi
   **pago, no mês do pagamento** — inadimplência, churn e negativado não descontam, só
   não somam; **levas de M−3 a M+1** (a atrasada e a adiantada); **50% Pedro, 50%
   Laércio** (a última pessoa fica com o centavo ímpar).
@@ -2989,8 +2989,17 @@ apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
   - Medido contra a produção em 02/12: novembro continua em R$ 1.043,10 (o 2190 em
     `conferir`, o 5010 em `aguardando`), dezembro em R$ 20,31; nenhuma troca na janela
     de dezembro até aqui.
-- **A One (unidade 5) tem teto de R$ 1.000** (`TETO_POR_UNIDADE`), pela unidade da
-  COBRANÇA que pagou. Ela só é lida desde o token de 15/12/2026 — ver "A One no dash",
+- ⚠⚠ **O teto de R$ 1.000 é da One e vale pelo NOME DO PLANO, não pela unidade**
+  (`tetoDoPlano`, desde 18/12/2026; era `TETO_POR_UNIDADE`, pela unidade da cobrança que
+  pagou). Plano que traz "(ONE Empreendimentos)" no nome rende R$ 1.000; qualquer outro,
+  R$ 500. Motivo: a Duda transfere as salas privativas da Seahub para a unidade 5 —
+  "Todos relativo a Salas Privativas", em janeiro — e elas mantêm o nome do plano
+  ("Contrato: Sala 08 - Loja 14 Mensal"); pela unidade, passariam a render R$ 1.000, e o
+  Laércio quer R$ 500 (a saída do nome foi dele: "todos os planos da One têm '(ONE
+  Empreendimentos)' no nome"). Na troca de contrato vale o plano do contrato NOVO. ⚠ Se
+  uma sala migrada for RENOMEADA com a marca, o teto sobe junto: ele disse que o nome
+  fica, e a tela e o MCP mostram o plano de cada linha para conferir. Plano sem nome (nulo)
+  cai em R$ 500. A One só é lida desde o token de 15/12/2026 — ver "A One no dash",
   logo abaixo —, e só entram os reajustes lançados no Conexa da Seahub depois da
   migração de 25/11: os contratos dela foram recriados com o valor de hoje e sem
   reajuste registrado, e o valor de antes de um reajuste feito no Conexa da One não

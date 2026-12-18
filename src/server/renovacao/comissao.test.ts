@@ -3,13 +3,16 @@ import { describe, expect, it } from "vitest";
 import {
   apurarComissao,
   dividir,
+  ehPlanoDaOne,
   vendasGravadas,
   levasDaComissao,
   mesesDaComissao,
   negociacaoGravada,
   periodicidadeDoNome,
   reajusteDoCiclo,
+  TETO_DA_ONE_CENTAVOS,
   TETO_PADRAO_CENTAVOS,
+  tetoDoPlano,
   valorDeAntes,
   type CobrancaDaComissao,
   type ContratoAtivo,
@@ -529,27 +532,101 @@ describe("apuração do mês", () => {
     });
   });
 
-  it("⚠ na One (unidade 5) o teto é R$ 1.000, pela unidade da cobrança que pagou (15/12/2026)", () => {
-    const c = contrato({ valorCentavos: 1_000_000, valorAtualCentavos: 1_200_000 });
-    const cob = cobranca({
-      empresaId: 5,
-      valorPagoCentavos: 1_200_000,
-      vendas: [{ id: 900, contratoId: 100, valorCentavos: 1_200_000 }],
+  describe("⚠ o teto da One é R$ 1.000 pelo NOME DO PLANO, não pela unidade (18/12/2026)", () => {
+    const PLANO_DA_ONE = "Loja 29 - Shopping Seaway (ONE Empreendimentos) - mensal";
+    const PLANO_DA_SALA = "Contrato: Sala 08 - Loja 14 Mensal";
+    const apurarComPlano = (plano: string | null, empresaId: number, novo = 1_200_000) =>
+      apurarComissao({
+        mes: "2026-12",
+        contratos: [contrato({ plano, valorCentavos: 1_000_000, valorAtualCentavos: novo })],
+        cobrancas: [cobranca({ empresaId, valorPagoCentavos: novo, vendas: [{ id: 900, contratoId: 100, valorCentavos: novo }] })],
+      });
+
+    it("plano da One: teto de R$ 1.000, e abaixo dele conta inteiro (o que na Seahub pararia em R$ 500)", () => {
+      expect(apurarComPlano(PLANO_DA_ONE, 5).linhas[0]).toMatchObject({
+        diferencaCentavos: 200_000,
+        comissaoCentavos: 100_000,
+        tetoCentavos: 100_000,
+        tetoAplicado: true,
+        empresaId: 5,
+      });
+      expect(apurarComPlano(PLANO_DA_ONE, 5, 1_070_000).linhas[0]).toMatchObject({
+        comissaoCentavos: 70_000,
+        tetoAplicado: false,
+      });
     });
-    const r = apurarComissao({ mes: "2026-12", contratos: [c], cobrancas: [cob] });
-    expect(r.linhas[0]).toMatchObject({
-      diferencaCentavos: 200_000,
-      comissaoCentavos: 100_000,
-      tetoAplicado: true,
-      empresaId: 5,
+
+    it("⚠ sala privativa da Seahub que a Duda passou para a unidade 5 e mantém o nome: continua R$ 500", () => {
+      expect(apurarComPlano(PLANO_DA_SALA, 5).linhas[0]).toMatchObject({
+        diferencaCentavos: 200_000,
+        comissaoCentavos: TETO_PADRAO_CENTAVOS,
+        tetoAplicado: true,
+        empresaId: 5,
+      });
     });
-    // Abaixo do teto da One, conta inteiro — o que na Seahub pararia em R$ 500.
-    const menor = apurarComissao({
-      mes: "2026-12",
-      contratos: [contrato({ valorCentavos: 1_000_000, valorAtualCentavos: 1_070_000 })],
-      cobrancas: [cobranca({ empresaId: 5, valorPagoCentavos: 1_070_000, vendas: [{ id: 900, contratoId: 100, valorCentavos: 1_070_000 }] })],
+
+    it("a unidade da cobrança não manda nem para o plano da One: vale o nome", () => {
+      expect(apurarComPlano(PLANO_DA_ONE, 3).linhas[0].comissaoCentavos).toBe(100_000);
     });
-    expect(menor.linhas[0]).toMatchObject({ comissaoCentavos: 70_000, tetoAplicado: false });
+
+    it("a marca é lida sem acento, caixa nem espaço repetido; sem plano, vale o teto da Seahub", () => {
+      expect(ehPlanoDaOne("Garagem - Seaway Center (ONE  EMPREENDIMENTOS) - mensal")).toBe(true);
+      expect(ehPlanoDaOne("Garagem - Seaway Center (one empreendimentos)")).toBe(true);
+      expect(ehPlanoDaOne("Endereço Fiscal Litoral Mensal")).toBe(false);
+      expect(ehPlanoDaOne("ONE EMPREENDIMENTOS - SERVICOS COMBINADOS DE ESCRITORIO")).toBe(false);
+      expect(ehPlanoDaOne(null)).toBe(false);
+      expect(tetoDoPlano(null)).toBe(TETO_PADRAO_CENTAVOS);
+      expect(tetoDoPlano(PLANO_DA_ONE)).toBe(TETO_DA_ONE_CENTAVOS);
+    });
+
+    it("na troca de contrato vale o plano do contrato NOVO", () => {
+      const pagoDoAntigo = cobranca({
+        id: 4100,
+        empresaId: 3,
+        pagaEm: "2026-10-05",
+        valorPagoCentavos: 1_000_000,
+        vendas: [{ id: 800, contratoId: 90, valorCentavos: 1_000_000, nome: "Contrato: Sala 08 - Loja 14 Mensal" }],
+      });
+      const pagoDoNovo = cobranca({
+        id: 4200,
+        empresaId: 5,
+        pagaEm: "2026-12-10",
+        valorPagoCentavos: 1_300_000,
+        vendas: [{ id: 801, contratoId: 120, valorCentavos: 1_300_000 }],
+      });
+      const antigo = contrato({
+        contratoId: 90,
+        leva: "2026-12",
+        fidelidade: "2026-12-15",
+        plano: "Contrato: Sala 08 - Loja 14 Mensal",
+        valorCentavos: 1_000_000,
+        valorAtualCentavos: 1_000_000,
+        reajusteEm: null,
+        reajustePct: null,
+        reajusteDoRetrato: null,
+        reajusteIndice: null,
+      });
+      const apurarTroca = (planoDoNovo: string) =>
+        apurarComissao({
+          mes: "2026-12",
+          contratos: [antigo],
+          cobrancas: [pagoDoAntigo, pagoDoNovo],
+          ativos: [{ contratoId: 120, clienteId: 10, plano: planoDoNovo, valorCentavos: 1_300_000, fidelidade: "2027-12-15" }],
+        });
+      // Troca por um plano da One: diferença de R$ 3.000, teto de R$ 1.000.
+      expect(apurarTroca("Loja 29 - Shopping Seaway (ONE Empreendimentos) - mensal").linhas[0]).toMatchObject({
+        origemDoAnterior: "troca",
+        diferencaCentavos: 300_000,
+        tetoCentavos: 100_000,
+        comissaoCentavos: 100_000,
+      });
+      // Troca por outra sala da Seahub, mesmo na unidade 5: R$ 500.
+      expect(apurarTroca("Contrato: Sala 09 - Loja 14 Mensal").linhas[0]).toMatchObject({
+        origemDoAnterior: "troca",
+        tetoCentavos: TETO_PADRAO_CENTAVOS,
+        comissaoCentavos: TETO_PADRAO_CENTAVOS,
+      });
+    });
   });
 
   it("valor que caiu não dá comissão negativa", () => {
