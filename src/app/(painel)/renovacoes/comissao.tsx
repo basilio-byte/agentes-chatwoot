@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Download, HandCoins } from "lucide-react";
+import { Download, HandCoins, MessageSquare } from "lucide-react";
 
 import { Filtros, type Campo } from "@/components/filtros";
 import { Recolhivel } from "@/components/recolhivel";
@@ -56,12 +56,36 @@ function plural(n: number, palavra: string) {
   return `${n} ${palavra}${n === 1 ? "" : "s"}`;
 }
 
+/**
+ * O botão que abre a conversa do cliente no Chatwoot (pedido do Laércio,
+ * 17/12/2026). É um formulário POST em outra guia, e não um link: abrir a
+ * conversa pode criar contato e conversa, e GET não deve fazer isso.
+ */
+function BotaoDaConversa({ clienteId }: { clienteId: number }) {
+  return (
+    <form method="post" action="/api/renovacoes/conversa" target="_blank" rel="noopener">
+      <input type="hidden" name="cliente" value={clienteId} />
+      <button
+        type="submit"
+        title="Abre a conversa deste cliente no Chatwoot (cria se não houver). Não envia nada."
+        className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-medium transition hover:border-accent/40 hover:bg-accent-soft focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      >
+        <MessageSquare size={12} aria-hidden />
+        Conversa
+      </button>
+    </form>
+  );
+}
+
 function TabelaDePendentes({
   linhas,
   nomes,
+  comConversa = false,
 }: {
   linhas: ContratoPendente[];
   nomes: Record<number, string>;
+  /** Uma coluna com o botão da conversa do cliente no Chatwoot. */
+  comConversa?: boolean;
 }) {
   return (
     <Tabela
@@ -72,6 +96,7 @@ function TabelaDePendentes({
           <th className="text-right">Valor renovado</th>
           <th>Reajuste</th>
           <th>Por quê</th>
+          {comConversa && <th>Conversa</th>}
         </>
       }
     >
@@ -88,6 +113,11 @@ function TabelaDePendentes({
           <td className="text-right whitespace-nowrap tabular-nums">{reais(p.atualCentavos)}</td>
           <td className="whitespace-nowrap tabular-nums">{dia(p.reajusteEm)}</td>
           <td className="text-xs text-muted">{p.motivo}</td>
+          {comConversa && (
+            <td className="whitespace-nowrap">
+              <BotaoDaConversa clienteId={p.clienteId} />
+            </td>
+          )}
         </tr>
       ))}
     </Tabela>
@@ -307,9 +337,12 @@ export function ComissaoDaRenovacao({
             <p className="text-xs text-muted">
               Contratos das levas da janela já reajustados e sem cobrança paga do ciclo novo até
               agora (a fatura antiga paga depois do lote não conta). Não descontam nada: só entram
-              no mês em que forem pagos. O motivo diz quando o contrato já não está ativo.
+              no mês em que forem pagos. O motivo diz quando o contrato já não está ativo. O botão{" "}
+              <strong>Conversa</strong> abre a conversa do cliente no Chatwoot (pelo celular do
+              cadastro no Conexa, na caixa 31, e cria se não houver), pronta para você escrever:
+              não envia nada nem muda quem está com ela.
             </p>
-            <TabelaDePendentes linhas={apuracao.aguardando} nomes={nomes} />
+            <TabelaDePendentes linhas={apuracao.aguardando} nomes={nomes} comConversa />
           </Recolhivel>
         )}
       </div>

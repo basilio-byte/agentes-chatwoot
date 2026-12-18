@@ -2930,6 +2930,18 @@ apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
      janeiro". Na dúvida (linha sem vencimento ou valor, ou nenhuma legível), continua
      pista; e a negociação de atrasados também não conta como pagamento pelo valor, nem
      com o total caindo por acaso no valor do contrato.
+- **Botão "Conversa" em "Reajustados aguardando pagamento"** (ideia do Laércio, 17/12/2026;
+  `renovacao/conversa-do-cliente.ts`, rota `POST /api/renovacoes/conversa`, só Administrador).
+  Lê o celular do cliente no Conexa (`GET /customer/:id`, uma ida por clique) e abre a conversa
+  dele na **caixa 31** pelo MESMO `conversaParaAviso` da cobrança e do WhatsApp ONE (reaproveita
+  o contato e a conversa aberta, cria o que falta), e redireciona (303) para ela no Chatwoot.
+  ⚠ **POST em outra guia, e não link com GET**, porque pode criar contato e conversa; pré-carregamento
+  não faz POST. ⚠ **Não envia, não atribui, não reabre e não resolve**: abrir a conversa não pode
+  tirar o cliente de quem está com ele. ⚠ Conversa RESOLVIDA na caixa 31 (`lock_to_single_conversation`)
+  continua resolvida: o Chatwoot devolve a última do contato. Só vão celulares (fixo não tem WhatsApp),
+  com o nono dígito como o Conexa guarda. O erro do Chatwoot não vai para a tela (pode trazer o número).
+  Caixa 29 (WhatsApp oficial, janela de 24 h) não foi usada de propósito: mensagem livre fora da janela
+  não chega. Se a equipe quiser a 29, é trocar `CAIXA_DO_WHATSAPP`. ⏳ Não provado com um clique real.
 - ⚠ **Novembro/2026 foi fechado à mão** (R$ 1.791,96 na planilha). O sistema dá
   R$ 1.277,47 para o mesmo mês (era R$ 1.043,10 antes da fatura anterior): o 2190 em
   `conferir` (R$ 500), sete contratos renovados antes de o retrato existir, três pagos
@@ -2964,6 +2976,16 @@ apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
     acabou antes de o retrato existir) — e é também a troca no meio do ano, que não é
     renovação. De dezembro em diante, o contrato da leva está sempre no retrato (que só
     acrescenta, nunca apaga), e a troca na renovação conta sozinha.
+  - ⚠ **Mesmo plano e valor que não sobe NÃO vai para `conferir`** (`semDiferencia`, 17/12/2026,
+    o (1717): *"esse abaixo não é renovação não"*, Laércio). A Sala 03 da Loja 14 foi paga em 09/12
+    pelo contrato 13344 (Seahub, unidade 3) e refeita em 15/12 como 13383 na **One (unidade 5)** —
+    criado em 15/12 com início em 09/12, mesmo plano e R$ 1.800; o 13344 já não existe no Conexa
+    (404). É a transferência das salas privativas para a One, não reajuste. Se o último pagamento do
+    que acabou tem o MESMO nome de plano e o novo não custa mais, a diferença é zero ou negativa e a
+    comissão sairia R$ 0,00 sendo ou não renovação: não há o que uma pessoa decidir. Valor maior,
+    plano com outro nome (a periodicidade pode mudar) ou valor ilegível continuam na conferência.
+    ⚠ Não olha a unidade: a troca Seahub → One com valor MAIOR ainda aparece. Esconder toda troca
+    entre unidades não foi decidido por ninguém (o Laércio só confirmou o caso do 1717).
   - Medido contra a produção em 02/12: novembro continua em R$ 1.043,10 (o 2190 em
     `conferir`, o 5010 em `aguardando`), dezembro em R$ 20,31; nenhuma troca na janela
     de dezembro até aqui.
