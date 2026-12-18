@@ -661,7 +661,10 @@ export function periodicidadeDoNome(nome: string | null | undefined): string | n
 function pagamentosPorContrato(cobrancas: CobrancaDaComissao[]) {
   const porContrato = new Map<
     number,
-    { clienteId: number; pagamentos: { cobrancaId: number; pagaEm: string; nome: string | null }[] }
+    {
+      clienteId: number;
+      pagamentos: { cobrancaId: number; pagaEm: string; nome: string | null; valorCentavos: number | null }[];
+    }
   >();
   for (const cob of cobrancas) {
     if (!cob.pagaEm) continue;
@@ -670,7 +673,12 @@ function pagamentosPorContrato(cobrancas: CobrancaDaComissao[]) {
       if (v.contratoId === null || vistos.has(v.contratoId)) continue;
       vistos.add(v.contratoId);
       const atual = porContrato.get(v.contratoId) ?? { clienteId: cob.clienteId, pagamentos: [] };
-      atual.pagamentos.push({ cobrancaId: cob.id, pagaEm: cob.pagaEm, nome: v.nome ?? null });
+      atual.pagamentos.push({
+        cobrancaId: cob.id,
+        pagaEm: cob.pagaEm,
+        nome: v.nome ?? null,
+        valorCentavos: v.valorCentavos,
+      });
       porContrato.set(v.contratoId, atual);
     }
   }
@@ -808,6 +816,27 @@ export function trocasNaRenovacao(entrada: {
   return resultado;
 }
 
+/** O nome do plano sem acento, caixa nem espaço repetido ("Sala 06  - Loja" = "sala 06 - loja"). */
+function nomeDoPlano(nome: string | null | undefined) {
+  return (nome ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/**
+ * O contrato novo é o mesmo plano do que acabou e não custa mais que o último
+ * pagamento dele? Então a diferença por mês é zero ou negativa e a comissão sai
+ * R$ 0,00 de qualquer jeito. Sem valor legível de um dos lados, ou com o nome do
+ * plano diferente (a periodicidade pode ser outra), não se conclui nada.
+ */
+function semDiferencia(
+  ultimoDoAntigo: { nome: string | null; valorCentavos: number | null },
+  novo: Pick<ContratoAtivo, "plano" | "valorCentavos">,
+) {
+  const nome = nomeDoPlano(ultimoDoAntigo.nome);
+  if (!nome || nome !== nomeDoPlano(novo.plano)) return false;
+  if (ultimoDoAntigo.valorCentavos === null || !novo.valorCentavos) return false;
+  return novo.valorCentavos <= ultimoDoAntigo.valorCentavos;
+}
+
 /**
  * A troca que o sistema NÃO consegue provar que foi na renovação: um contrato
  * novo começou a ser pago no mês e, até {@link DIAS_PARA_TROCA} dias antes, o
@@ -815,6 +844,16 @@ export function trocasNaRenovacao(entrada: {
  * da janela. Pode ser a troca da renovação de um contrato de antes do retrato
  * (o caso do 2190 em novembro/2026: o antigo acabou antes de 10/11), ou uma
  * troca no meio do ano, que não é renovação. Vai para "conferir", sem contar.
+ *
+ * ⚠ **Mesmo plano e valor que não sobe não é para conferir** (o (1717), 17/12/2026,
+ * "esse abaixo não é renovação não", Laércio): o contrato da Sala 03 foi pago em
+ * 09/12 pela Seahub e refeito em 15/12 na One (as salas privativas estão indo para
+ * lá), com o mesmo plano, a mesma data de início e os mesmos R$ 1.800. Se o plano
+ * tem o mesmo nome e o novo não custa mais que o último pagamento do que acabou, a
+ * diferença é zero ou negativa e a comissão sairia R$ 0,00 — seja renovação ou
+ * não —, então não há o que uma pessoa decidir. A comparação é do valor CRU, por
+ * isso só vale com o mesmo nome de plano (a mesma periodicidade); plano diferente
+ * continua indo para a conferência.
  */
 export function trocasForaDaJanela(entrada: {
   mes: string;
@@ -842,6 +881,7 @@ export function trocasForaDaJanela(entrada: {
       const ultimo = antigo.pagamentos[antigo.pagamentos.length - 1];
       const dias = diasEntre(ultimo.pagaEm, primeiro.pagaEm);
       if (dias < 0 || dias > DIAS_PARA_TROCA) continue;
+      if (semDiferencia(ultimo, novo)) continue;
       antigos.push(`${id}${ultimo.nome ? ` (${ultimo.nome})` : ""}, pago pela última vez em ${dia(ultimo.pagaEm)}`);
     }
     if (!antigos.length) continue;

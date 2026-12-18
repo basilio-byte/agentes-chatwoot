@@ -851,6 +851,91 @@ describe("troca de contrato (o 2190: \"conta como tal\")", () => {
     expect(r.conferir[0].motivo).toContain("5025");
   });
 
+  describe("o mesmo contrato refeito na One (o 1717: \"esse abaixo não é renovação não\")", () => {
+    const PLANO = "Contrato: Sala 03 - Loja 14 Mensal";
+    /** 13344 (Seahub) pago em 09/12; 13383 (One) criado em 15/12 com o mesmo início, plano e valor. */
+    const antigoPago = cobranca({
+      id: 35138,
+      empresaId: 3,
+      clienteId: 1717,
+      pagaEm: "2026-12-09",
+      valorPagoCentavos: 180_000,
+      vendas: [{ id: 103_603, contratoId: 13_344, valorCentavos: 180_000, nome: PLANO }],
+    });
+    const novoPago = cobranca({
+      id: 35373,
+      empresaId: 5,
+      clienteId: 1717,
+      pagaEm: "2026-12-15",
+      valorPagoCentavos: 180_000,
+      vendas: [{ id: 103_783, contratoId: 13_383, valorCentavos: 180_000, nome: PLANO }],
+    });
+    const refeito: ContratoAtivo = {
+      contratoId: 13_383,
+      clienteId: 1717,
+      plano: PLANO,
+      valorCentavos: 180_000,
+      fidelidade: "2027-12-08",
+    };
+    const apurar = (novo: ContratoAtivo, antigo = antigoPago) =>
+      apurarComissao({ mes: "2026-12", contratos: [], cobrancas: [antigo, novoPago], ativos: [novo] });
+
+    it("mesmo plano e mesmo valor: nada para conferir e nada conta", () => {
+      const r = apurar(refeito);
+      expect(r.conferir).toHaveLength(0);
+      expect(r.linhas).toHaveLength(0);
+    });
+
+    it("mesmo plano por um valor MENOR também não tem diferença a comissionar", () => {
+      expect(apurar({ ...refeito, valorCentavos: 150_000 }).conferir).toHaveLength(0);
+    });
+
+    it("o nome do plano é comparado sem acento, caixa nem espaço repetido", () => {
+      const r = apurar({ ...refeito, plano: "CONTRATO:  Sala 03 - Loja 14   Mensal" });
+      expect(r.conferir).toHaveLength(0);
+    });
+
+    it("mesmo plano por um valor MAIOR continua para conferir: pode ser a renovação", () => {
+      const r = apurar({ ...refeito, valorCentavos: 200_000 });
+      expect(r.conferir).toHaveLength(1);
+      expect(r.conferir[0]).toMatchObject({ contratoId: 13_383, leva: null });
+      expect(r.conferir[0].motivo).toContain("13344");
+    });
+
+    it("plano com outro nome continua para conferir, mesmo com o valor igual (a periodicidade pode ser outra)", () => {
+      const r = apurar({ ...refeito, plano: "Contrato: Sala 03 - Loja 14 Anual" });
+      expect(r.conferir).toHaveLength(1);
+    });
+
+    it("sem valor legível no que acabou, não se conclui nada", () => {
+      const semValor = cobranca({
+        ...antigoPago,
+        vendas: [{ id: 103_603, contratoId: 13_344, valorCentavos: null, nome: PLANO }],
+      });
+      expect(apurar(refeito, semValor).conferir).toHaveLength(1);
+    });
+
+    it("o outro contrato que acabou do mesmo cliente ainda é listado", () => {
+      const outro = cobranca({
+        id: 35140,
+        empresaId: 3,
+        clienteId: 1717,
+        pagaEm: "2026-12-10",
+        valorPagoCentavos: 90_000,
+        vendas: [{ id: 103_610, contratoId: 13_350, valorCentavos: 90_000, nome: "Contrato: Sala 04 - Loja 14 Mensal" }],
+      });
+      const r = apurarComissao({
+        mes: "2026-12",
+        contratos: [],
+        cobrancas: [antigoPago, outro, novoPago],
+        ativos: [refeito],
+      });
+      expect(r.conferir).toHaveLength(1);
+      expect(r.conferir[0].motivo).toContain("13350");
+      expect(r.conferir[0].motivo).not.toContain("13344");
+    });
+  });
+
   it("sem contrato que acabou perto, o contrato novo é só venda nova", () => {
     const r = apurarComissao({ mes: "2026-12", contratos: [], cobrancas: [pagaNovo], ativos: [novo] });
     expect(r.conferir).toHaveLength(0);
