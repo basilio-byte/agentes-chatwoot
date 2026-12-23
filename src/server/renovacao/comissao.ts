@@ -841,18 +841,25 @@ function nomeDoPlano(nome: string | null | undefined) {
 }
 
 /**
- * O contrato novo é o mesmo plano do que acabou e não custa mais que o último
- * pagamento dele? Então a diferença por mês é zero ou negativa e a comissão sai
- * R$ 0,00 de qualquer jeito. Sem valor legível de um dos lados, ou com o nome do
- * plano diferente (a periodicidade pode ser outra), não se conclui nada.
+ * O contrato novo cobra na mesma periodicidade do que acabou e não custa mais que
+ * o último pagamento dele? Então a diferença por mês é zero ou negativa e a
+ * comissão sai R$ 0,00 de qualquer jeito. "Mesma periodicidade" é o MESMO nome de
+ * plano, ou dois nomes que dizem a mesma coisa ("… Mensal" e "… (ONE) Mensal":
+ * `periodicidadeDoNome`, que recusa o nome sem periodicidade ou com duas).
+ * Sem valor legível de um dos lados, ou com periodicidade que o nome não prova
+ * igual (o valor cru só se compara dentro da mesma), não se conclui nada.
  */
 function semDiferencia(
   ultimoDoAntigo: { nome: string | null; valorCentavos: number | null },
   novo: Pick<ContratoAtivo, "plano" | "valorCentavos">,
 ) {
   const nome = nomeDoPlano(ultimoDoAntigo.nome);
-  if (!nome || nome !== nomeDoPlano(novo.plano)) return false;
+  if (!nome) return false;
   if (ultimoDoAntigo.valorCentavos === null || !novo.valorCentavos) return false;
+  const periodicidade = periodicidadeDoNome(ultimoDoAntigo.nome);
+  const mesmaCobranca =
+    nome === nomeDoPlano(novo.plano) || (periodicidade !== null && periodicidade === periodicidadeDoNome(novo.plano));
+  if (!mesmaCobranca) return false;
   return novo.valorCentavos <= ultimoDoAntigo.valorCentavos;
 }
 
@@ -871,8 +878,16 @@ function semDiferencia(
  * tem o mesmo nome e o novo não custa mais que o último pagamento do que acabou, a
  * diferença é zero ou negativa e a comissão sairia R$ 0,00 — seja renovação ou
  * não —, então não há o que uma pessoa decidir. A comparação é do valor CRU, por
- * isso só vale com o mesmo nome de plano (a mesma periodicidade); plano diferente
+ * isso só vale com a mesma periodicidade (o mesmo nome de plano, ou nomes que
+ * dizem a mesma periodicidade); periodicidade diferente, ou que o nome não diz,
  * continua indo para a conferência.
+ *
+ * ⚠ **O nome do plano NÃO precisa ser o mesmo** (o (5670), 23/12/2026, "Esse não é
+ * renovação", Laércio): a sala "Contrato: Sala 05 - Loja 24 Mensal", paga a
+ * R$ 3.350,00 na Seahub (unidade 3) até 25/11, virou "Contrato: Sala 07 - Loja 26
+ * (ONE) Mensal" na unidade 5, a R$ 2.700,00 — outra sala e outro valor, o mesmo
+ * movimento do (1717). Só o nome diferia, e a regra de antes pedia nome igual.
+ * Não olha a unidade: troca Seahub → One por um valor MAIOR continua na conferência.
  */
 export function trocasForaDaJanela(entrada: {
   mes: string;

@@ -2983,9 +2983,16 @@ apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
     (404). É a transferência das salas privativas para a One, não reajuste. Se o último pagamento do
     que acabou tem o MESMO nome de plano e o novo não custa mais, a diferença é zero ou negativa e a
     comissão sairia R$ 0,00 sendo ou não renovação: não há o que uma pessoa decidir. Valor maior,
-    plano com outro nome (a periodicidade pode mudar) ou valor ilegível continuam na conferência.
+    periodicidade diferente (ou que o nome não diz) ou valor ilegível continuam na conferência.
+    ⚠ **O nome não precisa ser igual, só a periodicidade** (23/12/2026, o (5670): *"Esse não é
+    renovação"*, Laércio). A sala "Contrato: Sala 05 - Loja 24 Mensal" (contrato 12095, Seahub,
+    R$ 3.350,00, paga até 25/11) virou "Contrato: Sala 07 - Loja 26 (ONE) Mensal" (13364, unidade 5,
+    R$ 2.700,00, paga em 23/12): outra sala, outro valor, e o nome diferente furava a regra do (1717).
+    Hoje os dois nomes valendo "mensal" (`periodicidadeDoNome`) bastam para comparar o valor cru.
     ⚠ Não olha a unidade: a troca Seahub → One com valor MAIOR ainda aparece. Esconder toda troca
-    entre unidades não foi decidido por ninguém (o Laércio só confirmou o caso do 1717).
+    entre unidades não foi decidido por ninguém (o Laércio confirmou o 1717 e o 5670, os dois com
+    valor que não sobe). ⚠ As salas migradas agora levam "(ONE)" no nome, e não "(ONE
+    Empreendimentos)": o teto por nome do plano (`ehPlanoDaOne`) continua em R$ 500 para elas.
   - Medido contra a produção em 02/12: novembro continua em R$ 1.043,10 (o 2190 em
     `conferir`, o 5010 em `aguardando`), dezembro em R$ 20,31; nenhuma troca na janela
     de dezembro até aqui.

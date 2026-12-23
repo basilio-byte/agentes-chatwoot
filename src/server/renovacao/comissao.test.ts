@@ -984,6 +984,75 @@ describe("troca de contrato (o 2190: \"conta como tal\")", () => {
       expect(r.conferir).toHaveLength(1);
     });
 
+    describe("outra sala, outro nome, a mesma periodicidade (o 5670: \"Esse não é renovação\")", () => {
+      /** 12095 (Seahub) pago a R$ 3.350,00 até 25/11; 13364 (One) pago em 23/12 a R$ 2.700,00. */
+      const antigo5670 = cobranca({
+        id: 33_460,
+        empresaId: 3,
+        clienteId: 5670,
+        pagaEm: "2026-11-25",
+        valorPagoCentavos: 335_000,
+        vendas: [{ id: 104_001, contratoId: 12_095, valorCentavos: 335_000, nome: "Contrato: Sala 05 - Loja 24 Mensal" }],
+      });
+      const novo5670Pago = cobranca({
+        id: 35_337,
+        empresaId: 5,
+        clienteId: 5670,
+        pagaEm: "2026-12-23",
+        valorPagoCentavos: 270_000,
+        vendas: [{ id: 104_002, contratoId: 13_364, valorCentavos: 270_000, nome: "Contrato: Sala 07 - Loja 26 (ONE) Mensal" }],
+      });
+      const novo5670: ContratoAtivo = {
+        contratoId: 13_364,
+        clienteId: 5670,
+        plano: "Contrato: Sala 07 - Loja 26 (ONE) Mensal",
+        valorCentavos: 270_000,
+        fidelidade: "2027-12-13",
+      };
+      const apurar5670 = (novo: ContratoAtivo) =>
+        apurarComissao({ mes: "2026-12", contratos: [], cobrancas: [antigo5670, novo5670Pago], ativos: [novo] });
+
+      it("valor menor na mesma periodicidade: nada para conferir e nada conta", () => {
+        const r = apurar5670(novo5670);
+        expect(r.conferir).toHaveLength(0);
+        expect(r.linhas).toHaveLength(0);
+      });
+
+      it("valor IGUAL também não tem diferença", () => {
+        expect(apurar5670({ ...novo5670, valorCentavos: 335_000 }).conferir).toHaveLength(0);
+      });
+
+      it("valor MAIOR continua para conferir, mesmo com a troca de nome", () => {
+        const r = apurar5670({ ...novo5670, valorCentavos: 400_000 });
+        expect(r.conferir).toHaveLength(1);
+        expect(r.conferir[0].motivo).toContain("12095");
+      });
+
+      it("periodicidade diferente no nome continua para conferir (o valor cru não se compara)", () => {
+        const r = apurar5670({ ...novo5670, plano: "Contrato: Sala 07 - Loja 26 (ONE) Anual" });
+        expect(r.conferir).toHaveLength(1);
+      });
+
+      it("nome do plano novo sem periodicidade continua para conferir", () => {
+        const r = apurar5670({ ...novo5670, plano: "Contrato: Sala 07 - Loja 26 (ONE)" });
+        expect(r.conferir).toHaveLength(1);
+      });
+
+      it("nome do que acabou sem periodicidade e diferente do novo continua para conferir", () => {
+        const semPeriodo = cobranca({
+          ...antigo5670,
+          vendas: [{ id: 104_001, contratoId: 12_095, valorCentavos: 335_000, nome: "Contrato: Sala 05 - Loja 24" }],
+        });
+        const r = apurarComissao({
+          mes: "2026-12",
+          contratos: [],
+          cobrancas: [semPeriodo, novo5670Pago],
+          ativos: [novo5670],
+        });
+        expect(r.conferir).toHaveLength(1);
+      });
+    });
+
     it("sem valor legível no que acabou, não se conclui nada", () => {
       const semValor = cobranca({
         ...antigoPago,
