@@ -125,6 +125,7 @@ vi.mock("@/server/integrations/conexa/sistema", () => ({
 }));
 
 const { fecharCiclosPagos, ajustes, candidatosDoFechamento } = await import("./fechar");
+const { vendasParaLer } = await import("./fechamento");
 ajustes.esperaDasAutomacoesMs = 0;
 ajustes.pausaEntreIdasMs = 0;
 
@@ -354,6 +355,86 @@ describe("fecharCiclosPagos: o Conexa e o rodízio", () => {
     expect(escritas.sort()).toEqual(["t1", "t2", "t3", "t4"].map((t) => `${t}/status=ongoing`));
     // 4 contratos + 1 lista de cobranças + 4 vendas = 9 idas ao Conexa, não 4 × 6.
     expect(idasAoConexa).toBe(9);
+  });
+
+  it("⚠⚠ (5051, 24/12/2026) o 4º contrato fecha mesmo com a venda dele depois das 8 mais antigas da listagem", async () => {
+    // Duas faturas pagas desde o lote, 5 vendas em cada: a do 4º contrato na fatura
+    // nova era a 9ª na ordem da listagem e a rodada só abria as 8 primeiras.
+    const contratos = [10574, 10576, 10578, 10580];
+    eventos = contratos.map((c, i) => reserva(c, `t${i + 1}`));
+    retratos = contratos.map((c) => ({ contratoId: c, clienteId: 5051 }));
+    com(contratos.map((_, i) => tarefa(`t${i + 1}`)));
+    cobrancas = [
+      { chargeId: 32059, status: "paid", paymentDate: "2026-12-01", paidAmount: 499.5, salesIds: [89297, 89298, 89299, 89300, 89435] },
+      { chargeId: 33374, status: "paid", paymentDate: "2026-12-23", paidAmount: 532.1, salesIds: [92277, 92278, 92279, 92280, 92408] },
+    ];
+    vendasDoConexa = {
+      89297: { contractId: 10574, amount: 99.9 },
+      89298: { contractId: 10576, amount: 99.9 },
+      89299: { contractId: 10578, amount: 99.9 },
+      89300: { contractId: 10580, amount: 99.9 },
+      89435: { contractId: 11258, amount: 99.9 },
+      92277: { contractId: 10574, amount: 104.48 },
+      92278: { contractId: 10576, amount: 104.48 },
+      92279: { contractId: 10578, amount: 104.48 },
+      92280: { contractId: 10580, amount: 104.48 },
+      92408: { contractId: 11258, amount: 104.48 },
+    };
+    contratoDoConexa = { id: 0, customerId: 5051, amount: 104.48, isActive: true };
+
+    const r = await fecharCiclosPagos({ forcar: true }, proximoAgora());
+
+    expect(r.fechadas).toHaveLength(4);
+    expect(escritas.sort()).toEqual(["t1", "t2", "t3", "t4"].map((t) => `${t}/status=ongoing`));
+  });
+
+  it("⚠⚠ (148, 24/12/2026) quem pagou o ciclo novo junto com parcelas antigas (13 vendas numa cobrança) fecha", async () => {
+    const antigas = [21465, 21466, 23940, 23941, 26473, 26474, 29275, 29276, 31853, 31854, 31855];
+    cobrancas = [
+      { chargeId: 35087, status: "paid", paymentDate: "2026-12-15", paidAmount: 88.98, salesIds: [...antigas, 33106, 33108] },
+    ];
+    // As antigas são de outro ciclo (sem contrato, valor 0); a do ciclo novo é a 33108.
+    vendasDoConexa = {
+      ...Object.fromEntries(antigas.map((v) => [v, { contractId: null, amount: 0 }])),
+      33106: { contractId: null, amount: 0 },
+      33108: { contractId: 3682, amount: 88.98 },
+    };
+
+    const r = await fecharCiclosPagos({ forcar: true }, proximoAgora());
+
+    expect(r.fechadas).toEqual(["(t1) CLIENTE"]);
+    expect(escritas).toEqual(["t1/status=ongoing"]);
+  });
+
+  it("⚠ leitura cortada sem nenhuma venda do contrato NÃO é 'não pagou': vira pendência dita em voz alta", async () => {
+    const outras = Array.from({ length: 20 }, (_, i) => 1000 + i);
+    cobrancas = [
+      { chargeId: 35000, status: "paid", paymentDate: "2026-12-15", paidAmount: 500, salesIds: outras },
+    ];
+    vendasDoConexa = Object.fromEntries(outras.map((v) => [v, { contractId: 9999, amount: 25 }]));
+
+    const r = await fecharCiclosPagos({ forcar: true }, proximoAgora());
+
+    expect(r.fechadas).toEqual([]);
+    expect(escritas).toEqual([]);
+    expect(r.pendentes?.join(" ")).toContain("só li as 8 mais novas");
+  });
+});
+
+describe("vendasParaLer", () => {
+  const cobranca = (id: number, vendas: number[]) => ({ id, pagaEm: "2026-12-01", valorPago: 1, vendas });
+
+  it("as mais novas primeiro, sem repetir", () => {
+    const { ler, total } = vendasParaLer([cobranca(1, [5, 3, 9]), cobranca(2, [9, 7])], 1, 8);
+    expect(ler).toEqual([9, 7, 5, 3]);
+    expect(total).toBe(4);
+  });
+
+  it("o teto cresce com os contratos do cliente, e corta as mais antigas", () => {
+    const vendas = Array.from({ length: 30 }, (_, i) => i + 1);
+    expect(vendasParaLer([cobranca(1, vendas)], 1, 8).ler).toHaveLength(8);
+    expect(vendasParaLer([cobranca(1, vendas)], 5, 8).ler).toHaveLength(15);
+    expect(vendasParaLer([cobranca(1, vendas)], 1, 8).ler[0]).toBe(30);
   });
 });
 

@@ -161,6 +161,29 @@ export function pagouOCicloNovo(entrada: {
 }
 
 /**
+ * Quais vendas abrir no Conexa para amarrar as cobranças pagas aos contratos do
+ * cliente: as MAIS NOVAS primeiro, e um teto que cresce com os contratos dele.
+ *
+ * ⚠⚠ **Até 24/12/2026 eram as 8 PRIMEIRAS na ordem da listagem, a mais antiga na
+ * frente, e o resto era descartado sem aviso.** Quem pagou o ciclo novo junto com
+ * parcelas atrasadas (uma cobrança de 13 vendas, a do (148)) ou tem quatro
+ * contratos e duas faturas pagas desde o lote (o 4º do (5051): a venda dele era a
+ * 9ª) nunca tinha a venda do ciclo novo lida: a rodada concluía "não pagou" — que
+ * não vira pendência — e a tarefa ficava em `pg pendente` para sempre. O Laércio
+ * viu e fez à mão (24/12). A venda do ciclo novo nasce depois do lote, então tem o
+ * id maior: lida primeiro, o corte só perde o que é antigo.
+ */
+export function vendasParaLer(
+  cobrancas: CobrancaPaga[],
+  contratosDoCliente: number,
+  minimo: number,
+): { ler: number[]; total: number } {
+  const todas = [...new Set(cobrancas.flatMap((c) => c.vendas))].sort((a, b) => b - a);
+  const teto = Math.max(minimo, contratosDoCliente * 3);
+  return { ler: todas.slice(0, teto), total: todas.length };
+}
+
+/**
  * Para onde vai a tarefa quando o ciclo fecha — `null` quando o sistema não sabe
  * e deixa para a equipe.
  *

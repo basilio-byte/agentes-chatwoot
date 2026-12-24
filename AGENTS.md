@@ -2588,6 +2588,25 @@ chave: já estava no ar e não escreve nada que chegue ao cliente.
   fecha como `devolvida`, o comentário avisa e não tenta de novo. Reserva
   `fechamento:<contrato>:<reajuste>` (prefixo diferente do `pagamento:<dia>` do
   resumo da rodada, para a listagem não misturar as duas).
+  ⚠⚠ **A leitura das vendas era cortada em 8 por cliente, a mais ANTIGA primeiro,
+  e o corte era mudo** (Laércio, 24/12/2026: *"vi clientes que pagaram a
+  renovação … não sai"*). `lerCobrancasPagas` devolve as cobranças na ordem do
+  Conexa, e a rodada abria as 8 primeiras vendas: o ciclo novo mora nas vendas
+  MAIS NOVAS. Dois casos reais: o (148) pagou o ciclo novo junto com parcelas
+  atrasadas (uma cobrança de 13 vendas, a do contrato era das duas últimas) e o
+  4º contrato do (5051) tinha a venda na 9ª posição (duas faturas pagas × cinco
+  vendas). Nos dois a rodada concluía "não pagou" — que não vira pendência — e a
+  tarefa ficava em `pg pendente` para sempre. Hoje `vendasParaLer` abre as mais
+  novas primeiro, com teto `max(8, 3 × contratos do cliente)`, e se o corte
+  deixou o contrato sem nenhuma venda lida a rodada diz isso em `pendentes`
+  (aparece em `pagamentos` no MCP) em vez de calar.
+  ⚠ **O que continua sem fechar, de propósito:** a fatura do mês da fidelidade
+  paga no valor ANTIGO (gerada antes do lote) não é o ciclo novo — o cliente que
+  atrasa a primeira fatura reajustada fica em `pg pendente` até pagá-la (22
+  contratos em 24/12, `aguardando` na comissão com o motivo "é de um ciclo
+  anterior"); mudar isso mandaria o e-mail de "cliente renovado" a quem não pagou
+  o valor novo, o erro do (5051) de 25/11. E a cobrança avulsa sem venda (o 2125)
+  continua sendo da equipe: a comissão a aceita pelo valor, o fechamento não.
 - **3 — `datas.ts` / `datas-processar.ts` + rota `/api/webhooks/renovacao/<token>`.**
   Substitui o fluxo do n8n "Atualizar datas do processo de renovação" (lido em
   16/11/2026). O n8n: `DATA DE ENCERRAMENTO` e `DATA DE REAJUSTE` da tarefa = o

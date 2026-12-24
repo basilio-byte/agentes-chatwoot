@@ -18,6 +18,7 @@ import {
   destinoDoCiclo,
   lerCobrancasPagas,
   pagouOCicloNovo,
+  vendasParaLer,
 } from "./fechamento";
 import { DIAS_PARA_PROPAGAR } from "./propagacao";
 import { PROVIDER_RENOVACAO, STATUS_PG_PENDENTE } from "./regras";
@@ -47,7 +48,7 @@ export const CLIENTES_POR_RODADA = 5;
 export const FECHAMENTOS_POR_RODADA = 10;
 /** Quem foi conferido há menos que isto espera a vez dos outros. */
 export const REVISITAR_APOS_MS = 3 * 60 * 60_000;
-/** Vendas lidas por cliente para amarrar a cobrança ao contrato. */
+/** Vendas lidas por cliente para amarrar a cobrança ao contrato (mínimo: cresce com os contratos dele). */
 export const VENDAS_POR_CLIENTE = 8;
 export const CHAVE_DA_RODADA = "pagamento";
 
@@ -237,26 +238,25 @@ export async function fecharCiclosPagos(
       }
       await esperar(ajustes.pausaEntreIdasMs);
 
-      // Amarra cada venda ao contrato dela (uma ida por venda, com teto).
-      let lidasDoCliente = 0;
-      for (const c of pagas) {
-        for (const v of c.vendas) {
-          if (vendas.has(v) || lidasDoCliente >= VENDAS_POR_CLIENTE) continue;
-          lidasDoCliente++;
-          vendasLidas++;
-          try {
-            const bruta = (await leitor.obterVenda(v)) as Record<string, unknown>;
-            const id = Number(bruta.contractId);
-            const valor = bruta.amount === null || bruta.amount === "" ? NaN : Number(bruta.amount);
-            vendas.set(v, {
-              contratoId: Number.isFinite(id) && id > 0 ? id : null,
-              valor: Number.isFinite(valor) ? valor : null,
-            });
-          } catch {
-            // Venda que não abre não amarra nada.
-          }
-          await esperar(ajustes.pausaEntreIdasMs);
+      // Amarra cada venda ao contrato dela (uma ida por venda, com teto). As mais
+      // novas primeiro: é nelas que está o ciclo novo (ver `vendasParaLer`).
+      const { ler, total } = vendasParaLer(pagas, doCliente.length, VENDAS_POR_CLIENTE);
+      const cortou = total > ler.length;
+      for (const v of ler) {
+        if (vendas.has(v)) continue;
+        vendasLidas++;
+        try {
+          const bruta = (await leitor.obterVenda(v)) as Record<string, unknown>;
+          const id = Number(bruta.contractId);
+          const valor = bruta.amount === null || bruta.amount === "" ? NaN : Number(bruta.amount);
+          vendas.set(v, {
+            contratoId: Number.isFinite(id) && id > 0 ? id : null,
+            valor: Number.isFinite(valor) ? valor : null,
+          });
+        } catch {
+          // Venda que não abre não amarra nada.
         }
+        await esperar(ajustes.pausaEntreIdasMs);
       }
 
       for (const alvo of doCliente) {
@@ -275,8 +275,18 @@ export async function fecharCiclosPagos(
           cobrancas: pagas,
           vendasDoContrato,
         });
-        // Não ter pago ainda é o caso normal, não é pendência.
-        if (!conferencia.pagou) continue;
+        if (!conferencia.pagou) {
+          // Não ter pago ainda é o caso normal, não é pendência. ⚠ Mas se a leitura
+          // das vendas foi cortada e nenhuma lida é deste contrato, "não pagou" não
+          // está provado: é o silêncio que deixou o (148) e o 4º do (5051) em
+          // `pg pendente` por semanas.
+          if (cortou && vendasDoContrato.size === 0) {
+            pendentes.push(
+              `${tarefa.name}: a cobrança paga tem ${total} vendas e só li as ${ler.length} mais novas, nenhuma deste contrato — confira à mão`,
+            );
+          }
+          continue;
+        }
 
         const resultado = await fecharUma(cliente, tarefa, alvo, contrato.valor, conferencia.evidencia);
         if (resultado.fechada) fechadas.push(tarefa.name);
