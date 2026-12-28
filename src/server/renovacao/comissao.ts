@@ -37,6 +37,10 @@ import { diferencaMensal, MESES_POR_PERIODICIDADE } from "./regras";
  * E a cobrança SEM venda ligada no valor exato do contrato renovado é o
  * pagamento dele (`pagamentoPeloValor`, o 2125 em dezembro/2026).
  *
+ * **A negociação à vista que lista a fatura do ciclo novo também é** (28/12/2026,
+ * o (5223): "ela renovou dentro de uma negociação que eu fiz onde ela pagou o
+ * valor de renovação junto de valores em atraso" — `renovacaoNaNegociacao`).
+ *
  * **Os dois "a conferir" de dezembro/2026 (15/12), confirmados pelo Laércio,
  * viraram regra:** o cliente sem nota automática passou a ter as vendas da
  * cobrança paga lidas (`leVendasMesmoFora`, nas notas fiscais) — a Casa 3 entra
@@ -148,6 +152,12 @@ export type CobrancaDaComissao = {
    * não é negociação, ou a linha ainda não foi completada.
    */
   negociacao?: CobrancaNegociadaDaComissao[] | null;
+  /**
+   * A negociação é de UMA parcela só (`parcela 1 de 1`): paga à vista, ela
+   * quita tudo o que lista. Ausente ou falso = parcelada, ou não se sabe: o
+   * pagamento da primeira parcela não diz qual das cobranças listadas quitou.
+   */
+  negociacaoAVista?: boolean;
 };
 
 export type CobrancaNegociadaDaComissao = {
@@ -194,6 +204,12 @@ export type LinhaDaComissao = {
    * valor exato do contrato renovado (`pagamentoPeloValor`).
    */
   pagoSemVenda: boolean;
+  /**
+   * Quem pagou foi uma NEGOCIAÇÃO à vista que lista a fatura do ciclo novo, no
+   * valor renovado, junto com cobranças em atraso (`renovacaoNaNegociacao`, o
+   * (5223) em dezembro/2026). Sempre vem com `pagoSemVenda`.
+   */
+  pagoPorNegociacao: boolean;
   empresaId: number;
 };
 
@@ -265,6 +281,49 @@ export function negociacaoGravada(valor: unknown): CobrancaNegociadaDaComissao[]
       typeof c.vencimento === "string" && /^\d{4}-\d{2}-\d{2}$/.test(c.vencimento) ? c.vencimento : null;
     return { vencimento, valorCentavos: inteiro(c.valorCentavos) };
   });
+}
+
+/**
+ * A negociação gravada é de uma parcela só (`parcela 1 de 1`)? Só então pagá-la
+ * quita todas as cobranças que ela lista. Sem o número da parcela, ou com mais
+ * de uma, é falso: na dúvida, a pessoa decide.
+ */
+export function negociacaoDeUmaParcela(valor: unknown): boolean {
+  if (!valor || typeof valor !== "object") return false;
+  const n = valor as { parcela?: unknown; deParcelas?: unknown };
+  return inteiro(n.parcela) === 1 && inteiro(n.deParcelas) === 1;
+}
+
+/**
+ * A negociação paga à vista a FATURA DO CICLO NOVO deste contrato, junto com
+ * atrasados? Sim quando uma das cobranças que ela lista vence a partir do
+ * reajuste e está no valor renovado (com a folga de um centavo).
+ *
+ * Foi o (5223) em 28/12/2026: a negociação 36061 listava cinco mensalidades de
+ * R$ 99,90 vencidas de julho a novembro e a de R$ 104,72 vencida em 28/12, e
+ * entrou em "a conferir" porque não traz venda de contrato nenhuma. O Laércio:
+ * "ela renovou dentro de uma negociação que eu fiz onde ela pagou o valor de
+ * renovação junto de valores em atraso". Era a decisão que a regra de 15/12
+ * deixava para uma pessoa (a negociação que inclui uma cobrança vencida DEPOIS
+ * do reajuste).
+ *
+ * ⚠ Só à vista (`negociacaoAVista`): na negociação parcelada, a parcela paga
+ * não diz qual das cobranças listadas ela quitou. ⚠ E só quando as linhas são
+ * legíveis: vencimento e valor ausentes não provam nada.
+ */
+export function renovacaoNaNegociacao(
+  c: Pick<ContratoDaComissao, "reajusteEm" | "valorAtualCentavos">,
+  cob: Pick<CobrancaDaComissao, "negociacao" | "negociacaoAVista" | "pagaEm">,
+): boolean {
+  if (cob.negociacaoAVista !== true || !c.reajusteEm || !cob.pagaEm) return false;
+  if (cob.pagaEm < c.reajusteEm) return false;
+  return (cob.negociacao ?? []).some(
+    (n) =>
+      n.vencimento !== null &&
+      n.valorCentavos !== null &&
+      n.vencimento >= (c.reajusteEm as string) &&
+      Math.abs(n.valorCentavos - c.valorAtualCentavos) <= 1,
+  );
 }
 
 /**
@@ -594,6 +653,13 @@ export function pistasDePagamento(
  * - e é o ÚNICO contrato reajustado e ainda não pago do cliente nesse valor: o
  *   (5051) tem quatro contratos iguais, e uma cobrança só não diz qual é.
  *
+ * A NEGOCIAÇÃO à vista que lista a fatura do ciclo novo também é o pagamento
+ * (`renovacaoNaNegociacao`, o (5223) em 28/12/2026): o valor da cobrança é o de
+ * tudo o que ela quita, então a regra do valor exato não a alcança, mas a linha
+ * da renovação está listada, no valor renovado, vencida a partir do reajuste. A
+ * disputa entre contratos do cliente é a mesma: duas faturas iguais na mesma
+ * negociação não dizem de qual contrato é cada uma.
+ *
  * Só para a comissão. O fechamento no pagamento (`pagouOCicloNovo`) continua
  * exigindo a venda: lá o erro manda ao cliente o e-mail de "cliente renovado".
  */
@@ -602,10 +668,14 @@ export function pagamentoPeloValor(
   cobrancas: CobrancaDaComissao[],
   /** Os contratos do mesmo cliente que disputam a cobrança (reajustados, sem pagamento pela venda). */
   concorrentes: ContratoDaComissao[],
-): { cobrancaId: number; pagaEm: string; empresaId: number } | null {
+): { cobrancaId: number; pagaEm: string; empresaId: number; porNegociacao: boolean } | null {
   if (!c.reajusteEm) return null;
   const mesmoValor = (cob: CobrancaDaComissao, outro: ContratoDaComissao) =>
     cob.valorCentavos != null && Math.abs(cob.valorCentavos - outro.valorAtualCentavos) <= 1;
+  // O que faz a cobrança ser o pagamento DESTE contrato: o valor exato, ou a
+  // renovação listada numa negociação à vista.
+  const pagaOContrato = (cob: CobrancaDaComissao, contrato: ContratoDaComissao) =>
+    mesmoValor(cob, contrato) || renovacaoNaNegociacao(contrato, cob);
 
   const candidatas = cobrancas
     .filter(
@@ -614,7 +684,7 @@ export function pagamentoPeloValor(
         cob.semVendaLigada === true &&
         !!cob.pagaEm &&
         cob.pagaEm >= (c.reajusteEm as string) &&
-        mesmoValor(cob, c) &&
+        pagaOContrato(cob, c) &&
         // A negociação que só paga atrasados do ciclo anterior não é a renovação,
         // nem quando o total (com juros) cai, por acaso, no valor do contrato.
         podeSerARenovacao(c, cob),
@@ -628,10 +698,16 @@ export function pagamentoPeloValor(
         o.clienteId === c.clienteId &&
         !!o.reajusteEm &&
         (cob.pagaEm as string) >= o.reajusteEm &&
-        mesmoValor(cob, o),
+        pagaOContrato(cob, o),
     );
     if (disputa.length) return null;
-    return { cobrancaId: cob.id, pagaEm: cob.pagaEm as string, empresaId: cob.empresaId };
+    return {
+      cobrancaId: cob.id,
+      pagaEm: cob.pagaEm as string,
+      empresaId: cob.empresaId,
+      // O valor exato vence: só é "por negociação" o que o valor sozinho não prova.
+      porNegociacao: !mesmoValor(cob, c),
+    };
   }
   return null;
 }
@@ -829,6 +905,7 @@ export function trocasNaRenovacao(entrada: {
       cobrancaId,
       pagaEm,
       pagoSemVenda: false,
+      pagoPorNegociacao: false,
       empresaId,
     });
   }
@@ -985,7 +1062,7 @@ export function apurarComissao(entrada: {
   // 2ª passada: sem a venda, o pagamento pelo valor exato. Disputam a cobrança
   // os contratos do cliente que ficaram sem pagamento pela venda.
   const semVenda = avaliados.filter((a) => !a.pagamento.pagou).map((a) => a.c);
-  const peloValor = new Map<number, { cobrancaId: number; pagaEm: string; empresaId: number }>();
+  const peloValor = new Map<number, NonNullable<ReturnType<typeof pagamentoPeloValor>>>();
   for (const c of semVenda) {
     const p = pagamentoPeloValor(c, cobrancas, semVenda);
     if (p) peloValor.set(c.contratoId, p);
@@ -1053,6 +1130,7 @@ export function apurarComissao(entrada: {
       cobrancaId: evidencia.cobrancaId,
       pagaEm: evidencia.pagaEm,
       pagoSemVenda: !pagamento.pagou,
+      pagoPorNegociacao: !pagamento.pagou && !!porValor?.porNegociacao,
       empresaId,
     });
   }

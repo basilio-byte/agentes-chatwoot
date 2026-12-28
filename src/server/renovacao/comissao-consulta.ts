@@ -8,6 +8,7 @@ import {
   type CobrancaDaComissao,
   type ContratoAtivo,
   inteiro,
+  negociacaoDeUmaParcela,
   negociacaoGravada,
   vendasGravadas,
   type ContratoDaComissao,
@@ -111,6 +112,7 @@ export async function lerComissao(mes: string): Promise<ComissaoDaTela> {
       semVendaLigada: Array.isArray(lida.vendasIds) && lida.vendasIds.length === 0,
       vendas: vendasGravadas(g.itens),
       negociacao: negociacaoGravada(lida.negociacao),
+      negociacaoAVista: negociacaoDeUmaParcela(lida.negociacao),
     };
   });
 

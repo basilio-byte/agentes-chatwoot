@@ -273,7 +273,11 @@ export function ComissaoDaRenovacao({
               <td className="whitespace-nowrap tabular-nums">
                 {dia(l.pagaEm)}
                 <div className="text-xs text-muted">cobrança {l.cobrancaId}</div>
-                {l.pagoSemVenda && <div className="text-[11px] text-muted">sem venda, pelo valor</div>}
+                {l.pagoPorNegociacao ? (
+                  <div className="text-[11px] text-muted">dentro de uma negociação</div>
+                ) : (
+                  l.pagoSemVenda && <div className="text-[11px] text-muted">sem venda, pelo valor</div>
+                )}
               </td>
             </tr>
           ))}

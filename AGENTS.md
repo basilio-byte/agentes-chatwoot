@@ -2899,6 +2899,24 @@ apuração (`lerComissao`). Regras puras e testadas em `renovacao/comissao.ts`.
   SILÊNCIO. O ciclo anterior fica ~4% abaixo, então a folga não reabre o `(5051)`.
   Decisão do usuário em 02/12, sabendo que a tarefa destravada vai a `ongoing` e o
   cliente recebe o e-mail de "cliente renovado".
+  ⚠ **A negociação À VISTA que lista a fatura do ciclo novo também é o pagamento**
+  (`renovacaoNaNegociacao`, 28/12/2026, só da comissão como as outras exceções). O (5223)
+  pagou a negociação 36061 (R$ 566,28, `parcela 1 de 1`) que listava cinco mensalidades de
+  R$ 99,90 vencidas de julho a novembro e a de R$ 104,72 vencida em 28/12, depois do
+  reajuste de 17/12; sem venda de contrato nenhuma, ficou em `conferir`, e o Laércio
+  respondeu: *"ela renovou dentro de uma negociação que eu fiz onde ela pagou o valor de
+  renovação junto de valores em atraso"*. Era a decisão que a regra de 15/12 deixava para
+  uma pessoa (negociação com cobrança vencida DEPOIS do reajuste). Conta quando a cobrança
+  não tem venda, foi paga depois do lote, é de UMA parcela (`negociacaoDeUmaParcela`) e uma
+  das cobranças que lista vence a partir do reajuste no valor renovado (folga de um
+  centavo). A linha aparece como "dentro de uma negociação" (`pagoPorNegociacao`, também
+  na planilha e no MCP). ⚠ **Só à vista**: na negociação parcelada, pagar a parcela 1 não
+  diz qual das cobranças listadas ela quitou, e vai para `conferir` como antes. ⚠ A mesma
+  disputa entre contratos do cliente: duas faturas no mesmo valor numa negociação não dizem
+  de qual contrato cada uma é, e os dois vão para `conferir`. ⚠ A negociação só de
+  atrasados do ciclo anterior continua em `aguardando` (o 3971), e a linha no valor novo
+  vencida ANTES do reajuste continua indo para uma pessoa. O valor de antes e o teto são os
+  de sempre: R$ 104,72 menos R$ 99,90 dá R$ 4,82 por mês.
 - **Reajuste do ciclo** (`reajusteDoCiclo`): até 120 dias antes e 60 depois da
   fidelidade. Medido no retrato: os do ciclo caem de 7 a 68 dias antes; os do ano
   passado, a 288 ou mais. Sem a régua, o contrato cujo lote ainda não veio carregaria o

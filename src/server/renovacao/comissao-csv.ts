@@ -82,7 +82,11 @@ export function comissaoParaCsv(
     l.tetoAplicado ? "Sim" : "Não",
     String(l.cobrancaId),
     l.pagaEm,
-    l.pagoSemVenda ? "Paga por cobrança sem venda ligada, no valor exato do contrato renovado" : "",
+    l.pagoPorNegociacao
+      ? "Paga dentro de uma negociação à vista, que lista a fatura do contrato no valor renovado"
+      : l.pagoSemVenda
+        ? "Paga por cobrança sem venda ligada, no valor exato do contrato renovado"
+        : "",
   ];
 
   const pendente = (situacao: string) => (p: ContratoPendente) => [

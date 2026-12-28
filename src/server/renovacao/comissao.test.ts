@@ -7,6 +7,7 @@ import {
   vendasGravadas,
   levasDaComissao,
   mesesDaComissao,
+  negociacaoDeUmaParcela,
   negociacaoGravada,
   periodicidadeDoNome,
   reajusteDoCiclo,
@@ -435,7 +436,7 @@ describe("os dois 'a conferir' de dezembro/2026, confirmados pelo Laércio (15/1
     expect(r.conferir[0].motivo).toContain("34902");
   });
 
-  it("negociação que inclui uma cobrança vencida DEPOIS do reajuste continua indo para uma pessoa", () => {
+  it("negociação que inclui uma cobrança vencida DEPOIS do reajuste continua indo para uma pessoa quando não se sabe que foi à vista", () => {
     const comNova = {
       ...negociacao,
       negociacao: [...negociacao.negociacao!, { vencimento: "2026-12-22", valorCentavos: 11_913 }],
@@ -481,6 +482,141 @@ describe("os dois 'a conferir' de dezembro/2026, confirmados pelo Laércio (15/1
     const r = apurarComissao({ mes: "2026-12", contratos: [c3971], cobrancas: [atrasada, daRenovacao] });
     expect(r.linhas).toHaveLength(1);
     expect(r.linhas[0]).toMatchObject({ cobrancaId: 34902, pagoSemVenda: true });
+  });
+});
+
+describe("o (5223): a negociação à vista que lista a fatura do ciclo novo (28/12/2026)", () => {
+  /** (5223): Litoral mensal da leva de janeiro, R$ 99,90 → R$ 104,72 no lote de 17/12. */
+  const c5223 = contrato({
+    contratoId: 10992,
+    clienteId: 5223,
+    leva: "2027-01",
+    fidelidade: "2027-01-27",
+    plano: "Seatech - EV - Endereço Fiscal Litoral Mensal",
+    valorCentavos: 9_990,
+    valorAtualCentavos: 10_472,
+    reajusteDoRetrato: "2025-12-17",
+    reajusteEm: "2026-12-17",
+    reajustePct: 4.82,
+  });
+  /** A negociação 36061: cinco mensalidades de R$ 99,90 (julho a novembro) e a de R$ 104,72 de 28/12, paga à vista. */
+  const negociacao = cobranca({
+    id: 36061,
+    empresaId: 4,
+    clienteId: 5223,
+    tipo: "loose",
+    pagaEm: "2026-12-28",
+    valorCentavos: 56_628,
+    valorPagoCentavos: 56_628,
+    semVendaLigada: true,
+    vendas: [],
+    negociacaoAVista: true,
+    negociacao: [
+      ...["2026-07-28", "2026-08-28", "2026-09-28", "2026-10-28", "2026-11-28"].map((vencimento) => ({
+        vencimento,
+        valorCentavos: 9_990,
+      })),
+      { vencimento: "2026-12-28", valorCentavos: 10_472 },
+    ],
+  });
+
+  it("conta como a renovação: a diferença por mês é o valor novo menos o de antes", () => {
+    const r = apurarComissao({ mes: "2026-12", contratos: [c5223], cobrancas: [negociacao] });
+    expect(r.conferir).toHaveLength(0);
+    expect(r.aguardando).toHaveLength(0);
+    expect(r.linhas).toHaveLength(1);
+    expect(r.linhas[0]).toMatchObject({
+      contratoId: 10992,
+      cobrancaId: 36061,
+      pagaEm: "2026-12-28",
+      pagoSemVenda: true,
+      pagoPorNegociacao: true,
+      anteriorCentavos: 9_990,
+      diferencaCentavos: 482,
+      comissaoCentavos: 482,
+    });
+    expect(r.totalCentavos).toBe(482);
+  });
+
+  it("⚠ negociação PARCELADA (ou sem saber) continua indo para uma pessoa: a parcela não diz o que quitou", () => {
+    for (const aVista of [false, undefined]) {
+      const r = apurarComissao({
+        mes: "2026-12",
+        contratos: [c5223],
+        cobrancas: [{ ...negociacao, negociacaoAVista: aVista }],
+      });
+      expect(r.linhas).toHaveLength(0);
+      expect(r.conferir).toHaveLength(1);
+    }
+  });
+
+  it("a linha no valor novo, mas vencida ANTES do reajuste, não é a fatura do ciclo novo", () => {
+    const antes = {
+      ...negociacao,
+      negociacao: [{ vencimento: "2026-12-10", valorCentavos: 10_472 }],
+    };
+    const r = apurarComissao({ mes: "2026-12", contratos: [c5223], cobrancas: [antes] });
+    expect(r.linhas).toHaveLength(0);
+    expect(r.conferir).toHaveLength(1);
+  });
+
+  it("a negociação só de atrasados do ciclo anterior continua sem contar, mesmo à vista", () => {
+    const soAtrasados = {
+      ...negociacao,
+      negociacao: negociacao.negociacao!.slice(0, 5),
+    };
+    const r = apurarComissao({ mes: "2026-12", contratos: [c5223], cobrancas: [soAtrasados] });
+    expect(r.linhas).toHaveLength(0);
+    expect(r.aguardando).toHaveLength(1);
+  });
+
+  it("a linha sem vencimento ou sem valor não prova nada", () => {
+    for (const linha of [
+      { vencimento: null, valorCentavos: 10_472 },
+      { vencimento: "2026-12-28", valorCentavos: null },
+    ]) {
+      const r = apurarComissao({
+        mes: "2026-12",
+        contratos: [c5223],
+        cobrancas: [{ ...negociacao, negociacao: [linha] }],
+      });
+      expect(r.linhas).toHaveLength(0);
+      expect(r.conferir).toHaveLength(1);
+    }
+  });
+
+  it("⚠ dois contratos do cliente no mesmo valor: a negociação não diz de qual é a fatura, uma pessoa decide", () => {
+    const gemeo = { ...c5223, contratoId: 10993 };
+    const r = apurarComissao({ mes: "2026-12", contratos: [c5223, gemeo], cobrancas: [negociacao] });
+    expect(r.linhas).toHaveLength(0);
+    expect(r.conferir).toHaveLength(2);
+  });
+
+  it("paga em outro mês, conta lá", () => {
+    const r = apurarComissao({ mes: "2027-01", contratos: [c5223], cobrancas: [negociacao] });
+    expect(r.linhas).toHaveLength(0);
+    expect(r.pagosEmOutroMes).toBe(1);
+  });
+
+  it("o pagamento pelo valor exato continua sendo 'pelo valor', não 'por negociação'", () => {
+    const exata = {
+      ...negociacao,
+      valorCentavos: 10_472,
+      valorPagoCentavos: 10_472,
+      negociacao: [{ vencimento: "2026-12-28", valorCentavos: 10_472 }],
+    };
+    const r = apurarComissao({ mes: "2026-12", contratos: [c5223], cobrancas: [exata] });
+    expect(r.linhas[0]).toMatchObject({ pagoSemVenda: true, pagoPorNegociacao: false });
+  });
+
+  it("lê 'parcela 1 de 1' do JSON gravado; parcelada, ausente ou torto, não", () => {
+    expect(negociacaoDeUmaParcela({ parcela: 1, deParcelas: 1, cobrancas: [] })).toBe(true);
+    expect(negociacaoDeUmaParcela({ parcela: 1, deParcelas: 3 })).toBe(false);
+    expect(negociacaoDeUmaParcela({ parcela: 2, deParcelas: 2 })).toBe(false);
+    expect(negociacaoDeUmaParcela({ cobrancas: [] })).toBe(false);
+    expect(negociacaoDeUmaParcela({ parcela: "x", deParcelas: 1 })).toBe(false);
+    expect(negociacaoDeUmaParcela(null)).toBe(false);
+    expect(negociacaoDeUmaParcela(undefined)).toBe(false);
   });
 });
 
